@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --paper-bg: #f6f1e7;
+    --paper-card: #fffdf8;
+    --ink: #1d2a4d;
+    --stamp-red: #b3261e;
+    --stamp-green: #166534;
+  }
+
+  body {
+    background-color: var(--paper-bg);
+    background-image: radial-gradient(rgba(29, 42, 77, 0.12) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--ink);
+    font-family:
+      'Noto Sans Devanagari',
+      'Noto Sans Tamil',
+      'Noto Sans Bengali',
+      'Noto Sans Telugu',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-heading {
+    font-family:
+      'Space Grotesk',
+      'Noto Sans Devanagari',
+      'Noto Sans Tamil',
+      system-ui,
+      sans-serif;
+  }
+
+  .font-letter {
+    font-family:
+      'Noto Serif',
+      'Noto Serif Devanagari',
+      'Noto Sans Devanagari',
+      'Noto Sans Tamil',
+      Georgia,
+      serif;
+  }
+}
+
+/* Smooth fade-out for struck-through hesitation fillers in Demo mode */
+.filler-strike {
+  color: #b3261e;
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  transition: opacity 700ms ease, max-width 700ms ease, margin 700ms ease;
+}
+
+.filler-faded {
+  opacity: 0;
+  max-width: 0;
+  margin: 0;
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+/* Print stylesheet: print ONLY the petition letter cleanly */
+@media print {
+  @page {
+    size: A4;
+    margin: 18mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-container {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  .print-letter-body {
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    font-size: 12pt !important;
+    line-height: 1.65 !important;
+    white-space: pre-wrap !important;
+  }
+}

@@ -1,0 +1,19 @@
+flowchart TD
+    A(["Citizen has a problem<br/>pension stopped · ration card wrong · RTI"]) --> B["Taps the big mic<br/>speaks in their own language"]
+    B --> C["Wispr Flow<br/>removes fillers · keeps self-corrections<br/>spells names and places right"]
+    C --> D["Gemini reads the conversation<br/>picks document type and authority"]
+    D --> E{"All essentials known?"}
+    E -- No --> F["Arzi asks 1–2 short questions<br/>spoken in the user's language"]
+    F --> B
+    E -- Yes --> G["Formal application drafted<br/>standard Indian format"]
+    G --> H["Summary read aloud<br/>in the user's language"]
+    H --> I{"Anything wrong?"}
+    I -- Yes --> J["Select words · speak the fix<br/>Wispr writes it into that exact spot"]
+    J --> H
+    I -- No --> K(["Download PDF to sign<br/>or share on WhatsApp"])
+    classDef voice fill:#b3261e,color:#fff,stroke:#7d1a15
+    classDef ai fill:#1d2a4d,color:#fff,stroke:#1d2a4d
+    classDef out fill:#2f6b3a,color:#fff,stroke:#2f6b3a
+    class B,F,J voice
+    class C,D,G ai
+    class K out

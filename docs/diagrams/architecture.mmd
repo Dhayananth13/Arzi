@@ -1,0 +1,23 @@
+flowchart LR
+    subgraph Browser["Browser · React app (src/App.tsx)"]
+        UI["ConversationPanel · CaseCard · LetterCard"]
+        REC["startMicRecording + encodePcm16Wav<br/>MediaRecorder → 16 kHz mono WAV"]
+        TTS["speakText<br/>speechSynthesis in reply_language"]
+        DEMO["▶ Demo mode<br/>src/data/demoScript.ts · no keys"]
+    end
+    subgraph Server["Node server · server.js · port 3000"]
+        H["GET /api/health"]
+        W["POST /api/wispr"]
+        G["POST /api/gemini"]
+        ENV[(".env keys<br/>never sent to the browser")]
+    end
+    WISPR["Wispr Flow API<br/>speech → clean text"]
+    GEM["Gemini API<br/>JSON case + letter"]
+    REC --> W --> WISPR
+    WISPR -. text .-> UI
+    UI --> G --> GEM
+    GEM -. case JSON .-> UI
+    UI --> H
+    ENV -.-> W
+    ENV -.-> G
+    UI --> TTS

@@ -1,0 +1,6 @@
+{
+  "name": "Arzi — Voice Petition Writer",
+  "description": "Speak your civic problem in any Indian language. Arzi asks only for missing details by voice, writes a formal government application, reads it back, and lets you fix or share it by voice.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

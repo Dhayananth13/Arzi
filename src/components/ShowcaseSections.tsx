@@ -1,0 +1,451 @@
+import { useEffect, useState } from 'react';
+import { Mic, Play, ArrowDown } from 'lucide-react';
+import { ASSETS } from '../assets';
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(mq.matches);
+    const handler = (e: MediaQueryListEvent) => setReduced(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+
+  return reduced;
+}
+
+function useAvailableAsset(
+  url: string,
+  expectedContentTypePrefix: 'video/' | 'image/'
+): boolean {
+  const [available, setAvailable] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch(url, { method: 'HEAD' })
+      .then((res) => {
+        if (!active) return;
+        const ct = res.headers.get('content-type') || '';
+        setAvailable(res.ok && ct.startsWith(expectedContentTypePrefix));
+      })
+      .catch(() => {
+        if (active) setAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [url, expectedContentTypePrefix]);
+
+  return available;
+}
+
+interface AssetImageProps {
+  src: string;
+  alt: string;
+  className?: string;
+  lazy?: boolean;
+  fallbackTitle: string;
+}
+
+function AssetImage({
+  src,
+  alt,
+  className = '',
+  lazy = true,
+  fallbackTitle,
+}: AssetImageProps) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#F54D34]/15 to-[#1d2a4d]/10 p-6 text-center">
+        <span className="font-heading text-sm font-bold text-[#1d2a4d]">
+          {fallbackTitle}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading={lazy ? 'lazy' : undefined}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={className}
+    />
+  );
+}
+
+interface HeroShowcaseProps {
+  onStartSpeaking: () => void;
+  onRunDemo: () => void;
+}
+
+export function HeroShowcase({
+  onStartSpeaking,
+  onRunDemo,
+}: HeroShowcaseProps) {
+  const reducedMotion = usePrefersReducedMotion();
+  const hasHeroVideo = useAvailableAsset(ASSETS.heroLoopVideo, 'video/');
+  const hasPosterWebp = useAvailableAsset(ASSETS.heroLoopPosterWebp, 'image/');
+  const hasHeroWebp = useAvailableAsset(ASSETS.heroPersonWebp, 'image/');
+
+  const posterSrc = hasPosterWebp
+    ? ASSETS.heroLoopPosterWebp
+    : ASSETS.heroLoopPosterJpg;
+  const heroStillSrc = hasHeroWebp
+    ? ASSETS.heroPersonWebp
+    : ASSETS.heroPersonJpg;
+
+  return (
+    <section
+      aria-label="Arzi introduction"
+      className="no-print mb-6 overflow-hidden rounded-2xl bg-[#F54D34] text-white shadow-md"
+    >
+      <div className="grid grid-cols-1 items-stretch lg:grid-cols-12">
+        <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-7 lg:p-10">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-white/85">
+              Voice-First Civic Petition Writer · India
+            </p>
+            <h2 className="font-heading mt-3 text-4xl font-bold tracking-tight text-white sm:text-5xl">
+              Bolo.
+            </h2>
+            <p className="mt-2 text-xl font-semibold text-white/95 sm:text-2xl">
+              बोलिए, अर्ज़ी हम लिखेंगे · Speak it. We&apos;ll write it.
+            </p>
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-white/90">
+              Speak your pension, ration card, land, or RTI problem out loud in any Indian language. Arzi asks only for missing details by voice, writes a formal letter to the right office, and reads it back before you sign.
+            </p>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onStartSpeaking}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-[#1d2a4d] shadow-sm transition-transform active:scale-[0.98] hover:bg-[#fff6f4] whitespace-nowrap"
+            >
+              <Mic className="h-4 w-4 text-[#b3261e]" aria-hidden="true" />
+              <span>Start speaking below</span>
+              <ArrowDown className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onRunDemo}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-white/75 bg-black/15 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-black/25 whitespace-nowrap"
+            >
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span>Watch 60-second Demo</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="relative min-h-[280px] bg-[#F54D34] lg:col-span-5 lg:min-h-[360px]">
+          {hasHeroVideo && !reducedMotion ? (
+            <video
+              src={ASSETS.heroLoopVideo}
+              poster={posterSrc}
+              muted
+              autoPlay
+              loop
+              playsInline
+              aria-label="Kamla speaking her civic problem into a smartphone"
+              className="h-full w-full object-cover object-top"
+            />
+          ) : (
+            <AssetImage
+              src={hasHeroVideo && reducedMotion ? posterSrc : heroStillSrc}
+              alt="Kamla, a 68-year-old villager from Bihar, speaking her petition into a smartphone"
+              lazy={false}
+              fallbackTitle="Kamla speaking into her phone"
+              className="h-full w-full object-cover object-top"
+            />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+interface StorySectionsProps {
+  onStartSpeaking: () => void;
+  onRunDemo: () => void;
+}
+
+export function StorySections({
+  onStartSpeaking,
+  onRunDemo,
+}: StorySectionsProps) {
+  const reducedMotion = usePrefersReducedMotion();
+  const hasSpeakWebp = useAvailableAsset(ASSETS.stepSpeakWebp, 'image/');
+  const hasAnswerWebp = useAvailableAsset(ASSETS.stepAnswerWebp, 'image/');
+  const hasSignWebp = useAvailableAsset(ASSETS.stepSignWebp, 'image/');
+  const hasTodayWebp = useAvailableAsset(ASSETS.whyTodayWebp, 'image/');
+  const hasImpactWebp = useAvailableAsset(ASSETS.impactCscWebp, 'image/');
+  const hasWisprVideo = useAvailableAsset(ASSETS.wisprWavesVideo, 'video/');
+  const hasCtaVideo = useAvailableAsset(ASSETS.ctaWavesVideo, 'video/');
+
+  const steps = [
+    {
+      num: '01',
+      title: 'Speak in your language',
+      body: 'Tap the red microphone and explain the problem naturally—even with pauses, self-corrections, or mixed Hindi and English.',
+      img: hasSpeakWebp ? ASSETS.stepSpeakWebp : ASSETS.stepSpeakJpg,
+      alt: 'Close-up of Kamla holding a smartphone near her lips as she speaks',
+    },
+    {
+      num: '02',
+      title: 'Answer 1–2 short questions',
+      body: 'Arzi identifies the government office, asks only for missing essentials like a scheme ID or month, and speaks every reply aloud.',
+      img: hasAnswerWebp ? ASSETS.stepAnswerWebp : ASSETS.stepAnswerJpg,
+      alt: 'Kamla listening attentively to Arzi speaking questions on her phone',
+    },
+    {
+      num: '03',
+      title: 'Verify, print, or fix by voice',
+      body: 'Hear a plain-language summary of the formal petition. Tap any bracketed blank to fill it by voice, then download PDF or share on WhatsApp.',
+      img: hasSignWebp ? ASSETS.stepSignWebp : ASSETS.stepSignJpg,
+      alt: 'Kamla pressing her inked thumb onto the signature line of a printed application',
+    },
+  ];
+
+  return (
+    <div className="no-print mt-10 space-y-8">
+      {/* How it works — 3 steps */}
+      <section aria-label="How Arzi works">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-heading text-2xl font-bold text-[#1d2a4d] sm:text-3xl">
+            How it works
+          </h2>
+          <p className="text-sm font-medium text-[#1d2a4d]/75">
+            No typing required at any step
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          {steps.map((step) => (
+            <article
+              key={step.num}
+              className="flex flex-col overflow-hidden rounded-2xl border-2 border-[#1d2a4d]/15 bg-[#fffdf8] shadow-sm"
+            >
+              <div className="aspect-square w-full overflow-hidden bg-[#EDEDED]">
+                <AssetImage
+                  src={step.img}
+                  alt={step.alt}
+                  fallbackTitle={step.title}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <div className="flex flex-1 flex-col p-5">
+                <span className="font-heading text-xs font-bold uppercase tracking-widest text-[#b3261e]">
+                  Step {step.num}
+                </span>
+                <h3 className="font-heading mt-1 text-xl font-bold text-[#1d2a4d]">
+                  {step.title}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#1d2a4d]/80">
+                  {step.body}
+                </p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Why voice & Impact */}
+      <section
+        aria-label="Why voice and community impact"
+        className="grid grid-cols-1 gap-6 lg:grid-cols-2"
+      >
+        <article className="flex flex-col overflow-hidden rounded-2xl border-2 border-[#1d2a4d]/15 bg-[#fffdf8] shadow-sm">
+          {hasTodayWebp && (
+            <div className="aspect-[4/3] w-full overflow-hidden bg-[#f6f1e7]">
+              <AssetImage
+                src={ASSETS.whyTodayWebp}
+                alt="Citizens waiting in a rural petition-writer queue outside a government office"
+                fallbackTitle="Why voice matters today"
+                className="h-full w-full object-cover"
+              />
+            </div>
+          )}
+          <div className="flex flex-1 flex-col justify-between p-6">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#b3261e]">
+                Today · The Paper Barrier
+              </div>
+              <h3 className="font-heading mt-1.5 text-xl font-bold text-[#1d2a4d]">
+                Why voice comes first
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#1d2a4d]/80">
+                In India, citizens claim pensions, ration cards, land records, and RTI disclosures in writing. Millions can explain their issue clearly out loud, yet pay middlemen or give up because they cannot format an official letter.
+              </p>
+            </div>
+            <dl className="mt-5 grid grid-cols-3 gap-3 border-t border-[#1d2a4d]/10 pt-4 text-center">
+              <div className="rounded-xl bg-[#f6f1e7] p-2.5">
+                <dt className="text-[11px] font-bold uppercase text-[#1d2a4d]/70">
+                  Non-literate adults
+                </dt>
+                <dd className="font-heading mt-0.5 text-lg font-bold tabular-nums text-[#1d2a4d]">
+                  ~18 Cr
+                </dd>
+              </div>
+              <div className="rounded-xl bg-[#f6f1e7] p-2.5">
+                <dt className="text-[11px] font-bold uppercase text-[#1d2a4d]/70">
+                  Social pensioners
+                </dt>
+                <dd className="font-heading mt-0.5 text-lg font-bold tabular-nums text-[#1d2a4d]">
+                  ~9 Cr
+                </dd>
+              </div>
+              <div className="rounded-xl bg-[#f6f1e7] p-2.5">
+                <dt className="text-[11px] font-bold uppercase text-[#1d2a4d]/70">
+                  CPGRAMS / yr
+                </dt>
+                <dd className="font-heading mt-0.5 text-lg font-bold tabular-nums text-[#1d2a4d]">
+                  27 Lakh
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </article>
+
+        <article className="flex flex-col overflow-hidden rounded-2xl border-2 border-[#1d2a4d]/15 bg-[#fffdf8] shadow-sm">
+          {hasImpactWebp && (
+            <div className="aspect-video w-full overflow-hidden bg-[#f6f1e7]">
+              <AssetImage
+                src={ASSETS.impactCscWebp}
+                alt="A rural Common Service Centre operator assisting Kamla with her printed petition"
+                fallbackTitle="Common Service Centre impact"
+                className="h-full w-full object-cover"
+              />
+            </div>
+          )}
+          <div className="flex flex-1 flex-col justify-between p-6">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#166534]">
+                Impact · Built for Rural India
+              </div>
+              <h3 className="font-heading mt-1.5 text-xl font-bold text-[#1d2a4d]">
+                Ready for phones and Common Service Centres
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#1d2a4d]/80">
+                Built with oversized touch targets for affordable Android phones and village Common Service Centres (CSCs). Every letter leaves unknown fields as clear bracketed blanks rather than inventing facts, and never requests full Aadhaar, card, or bank account numbers.
+              </p>
+            </div>
+            <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#1d2a4d]/10 pt-4 text-sm">
+              <div className="rounded-xl bg-[#f6f1e7] px-3.5 py-2.5 font-semibold text-[#1d2a4d]">
+                12 Indian civic petition types
+              </div>
+              <div className="rounded-xl bg-[#f6f1e7] px-3.5 py-2.5 font-semibold text-[#1d2a4d]">
+                6 languages + Hinglish mixing
+              </div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      {/* Dark Wispr Flow Section */}
+      <section
+        aria-label="Powered by Wispr Flow"
+        className="relative overflow-hidden rounded-2xl bg-[#0D0607] p-6 text-white shadow-md sm:p-10"
+      >
+        {hasWisprVideo && !reducedMotion ? (
+          <video
+            src={ASSETS.wisprWavesVideo}
+            muted
+            autoPlay
+            loop
+            playsInline
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+          />
+        ) : (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 1200 320"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full opacity-35"
+          >
+            <path
+              d="M0,160 L80,110 L130,215 L180,95 L230,220 L290,130 L360,175 L460,152 L600,160 L1200,160"
+              fill="none"
+              stroke="#F54D34"
+              strokeWidth="4"
+            />
+            <line x1="620" y1="120" x2="1160" y2="120" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="2" />
+            <line x1="620" y1="160" x2="1160" y2="160" stroke="#ffffff" strokeOpacity="0.65" strokeWidth="2" />
+            <line x1="620" y1="200" x2="1080" y2="200" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="2" />
+          </svg>
+        )}
+
+        <div className="relative z-10 max-w-3xl">
+          <div className="text-xs font-bold uppercase tracking-widest text-[#F54D34]">
+            Speech Engine · Wispr Flow
+          </div>
+          <h2 className="font-heading mt-2 text-2xl font-bold text-white sm:text-3xl">
+            Messy speech in, clean civic text out
+          </h2>
+          <p className="mt-3 text-base leading-relaxed text-white/85">
+            Real citizens pause, backtrack, and mix Hindi with terms like <code className="rounded bg-white/10 px-1.5 py-0.5 text-sm">BDO</code>, <code className="rounded bg-white/10 px-1.5 py-0.5 text-sm">PIO</code>, and <code className="rounded bg-white/10 px-1.5 py-0.5 text-sm">MGNREGA</code>. Arzi feeds Wispr Flow a live district &amp; scheme dictionary, the last 8 conversation turns, and surrounding letter text during voice edits.
+          </p>
+        </div>
+      </section>
+
+      {/* Final CTA Section */}
+      <section
+        aria-label="Try Arzi now"
+        className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#D52515] to-[#F54D34] p-6 text-white shadow-md sm:p-10"
+      >
+        {hasCtaVideo && !reducedMotion && (
+          <video
+            src={ASSETS.ctaWavesVideo}
+            muted
+            autoPlay
+            loop
+            playsInline
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          />
+        )}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-black/20"
+        />
+
+        <div className="relative z-10 flex flex-col items-start justify-between gap-5 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-heading text-2xl font-bold text-white sm:text-3xl">
+              Speak your application in under two minutes
+            </h2>
+            <p className="mt-1.5 text-base text-white/90">
+              Works offline with the scripted Hindi pension demo, or live with your API keys.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onStartSpeaking}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-[#1d2a4d] shadow-sm hover:bg-[#fff6f4] whitespace-nowrap"
+            >
+              <Mic className="h-4 w-4 text-[#b3261e]" aria-hidden="true" />
+              <span>Open voice workspace</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRunDemo}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-white bg-black/20 px-5 py-3 text-sm font-bold text-white hover:bg-black/30 whitespace-nowrap"
+            >
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span>Run Demo</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

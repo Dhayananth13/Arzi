@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { encodePcm16Wav } from '../src/utils/wav.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+
+if (fs.existsSync(path.join(ROOT_DIR, '.env'))) {
+  throw new Error(
+    'A .env file exists in the repository root. Remove or move .env before running tests so clean-env key checks are valid.'
+  );
+}
+
+function startServer(port, extraEnv = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(ROOT_DIR, 'server.js')], {
+      cwd: ROOT_DIR,
+      env: {
+        PATH: process.env.PATH || '',
+        NODE_ENV: 'production',
+        PORT: String(port),
+        ...extraEnv,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill('SIGTERM');
+        reject(
+          new Error(
+            `Timed out waiting for server on port ${port} to log "running". stdout=${stdout} stderr=${stderr}`
+          )
+        );
+      }
+    }, 10000);
+
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+      if (!settled && stdout.toLowerCase().includes('running')) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(child);
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+
+    child.on('exit', (code) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `Server on port ${port} exited early with code ${code}. stdout=${stdout} stderr=${stderr}`
+          )
+        );
+      }
+    });
+  });
+}
+
+function stopServer(child) {
+  return new Promise((resolve) => {
+    if (!child || child.killed) {
+      resolve();
+      return;
+    }
+    child.once('exit', () => resolve());
+    child.kill('SIGTERM');
+    setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore
+      }
+      resolve();
+    }, 2000);
+  });
+}
+
+test('Server smoke tests with no keys (port 3901)', async (t) => {
+  const server = await startServer(3901);
+  t.after(() => stopServer(server));
+
+  await t.test('GET / returns 200 and contains <title>Arzi', async () => {
+    const res = await fetch('http://127.0.0.1:3901/');
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('<title>Arzi'), 'HTML must include <title>Arzi');
+  });
+
+  await t.test('GET /api/health returns { wispr: false, gemini: false }', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/health');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body, { wispr: false, gemini: false });
+  });
+
+  await t.test('POST /api/gemini with {} returns 400 key not set', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.deepEqual(body, { error: 'key not set', key: 'GEMINI_API_KEY' });
+  });
+
+  await t.test('POST /api/wispr with {} returns 400 key not set', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/wispr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.deepEqual(body, { error: 'key not set', key: 'WISPR_API_KEY' });
+  });
+
+  await t.test('Unknown API route returns 404', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/does-not-exist');
+    assert.equal(res.status, 404);
+  });
+});
+
+test('Placeholder "your-" keys count as not set (port 3902)', async (t) => {
+  const server = await startServer(3902, {
+    GEMINI_API_KEY: 'your-gemini-api-key',
+    WISPR_API_KEY: 'your-wispr-flow-api-key',
+  });
+  t.after(() => stopServer(server));
+
+  const healthRes = await fetch('http://127.0.0.1:3902/api/health');
+  assert.equal(healthRes.status, 200);
+  assert.deepEqual(await healthRes.json(), { wispr: false, gemini: false });
+
+  const geminiRes = await fetch('http://127.0.0.1:3902/api/gemini', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(geminiRes.status, 400);
+  assert.deepEqual(await geminiRes.json(), {
+    error: 'key not set',
+    key: 'GEMINI_API_KEY',
+  });
+
+  const wisprRes = await fetch('http://127.0.0.1:3902/api/wispr', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(wisprRes.status, 400);
+  assert.deepEqual(await wisprRes.json(), {
+    error: 'key not set',
+    key: 'WISPR_API_KEY',
+  });
+});
+
+test('WAV encoder produces valid 16 kHz mono 16-bit PCM header', () => {
+  const sampleRate = 16000;
+  const samples = new Float32Array(sampleRate);
+  for (let i = 0; i < sampleRate; i += 1) {
+    samples[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate);
+  }
+
+  const buffer = encodePcm16Wav(samples, sampleRate);
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+
+  const riff = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  const wave = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+
+  assert.equal(riff, 'RIFF');
+  assert.equal(wave, 'WAVE');
+  assert.equal(view.getUint16(20, true), 1); // PCM format
+  assert.equal(view.getUint16(22, true), 1); // Mono
+  assert.equal(view.getUint32(24, true), 16000); // Sample rate
+  assert.equal(view.getUint16(34, true), 16); // Bits per sample
+  assert.equal(buffer.byteLength, 44 + 32000);
+});
+
+test('Repository configuration invariants (docker-compose.yml and .gitignore)', () => {
+  const compose = fs.readFileSync(
+    path.join(ROOT_DIR, 'docker-compose.yml'),
+    'utf8'
+  );
+  assert.ok(compose.includes('3000:3000'), 'docker-compose.yml must map 3000:3000');
+  assert.ok(
+    compose.includes('GEMINI_API_KEY=${GEMINI_API_KEY:-}'),
+    'docker-compose.yml must default GEMINI_API_KEY to empty'
+  );
+
+  const gitignore = fs.readFileSync(path.join(ROOT_DIR, '.gitignore'), 'utf8');
+  assert.ok(gitignore.includes('.env'), '.gitignore must ignore .env');
+});

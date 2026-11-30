@@ -1,0 +1,12 @@
+flowchart TD
+    S["User taps the mic"] --> Q1{"WISPR_API_KEY set?"}
+    Q1 -- Yes --> W["Wispr Flow"]
+    Q1 -- No --> Q2{"GEMINI_API_KEY set?"}
+    Q2 -- Yes --> G["Gemini audio transcription"]
+    Q2 -- No --> B["Browser speech recognition"]
+    W --> T["Clean text"]
+    G --> T
+    B --> T
+    T --> Q3{"GEMINI_API_KEY set?"}
+    Q3 -- Yes --> C["Live conversation and letter"]
+    Q3 -- No --> K["Shows 'key not set'<br/>▶ Demo still works"]

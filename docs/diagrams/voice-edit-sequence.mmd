@@ -1,0 +1,13 @@
+sequenceDiagram
+    actor U as Citizen
+    participant L as Letter
+    participant W as Wispr Flow
+    participant G as Gemini
+    U->>L: Selects "[Mobile number]"
+    U->>W: Speaks the number
+    Note over W: context.textbox_contents =<br/>before_text · selected_text · after_text
+    W-->>L: Text formatted for that spot
+    L->>G: Fit to the letter's language and tone
+    G-->>L: Replacement text
+    L->>L: Replace only the selection
+    L-->>U: ✏️ old → new

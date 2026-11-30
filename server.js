@@ -1,0 +1,456 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+
+function isKeySet(value) {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !value.trim().startsWith('your-')
+  );
+}
+
+function resolveKey(envValue, headerValue) {
+  if (isKeySet(envValue)) return envValue.trim();
+  if (isKeySet(headerValue)) return headerValue.trim();
+  return null;
+}
+
+const DOC_TYPES = [
+  'rti_application',
+  'public_grievance',
+  'pension_complaint',
+  'ration_card_request',
+  'land_record_correction',
+  'police_complaint',
+  'consumer_complaint',
+  'bank_complaint',
+  'scholarship_appeal',
+  'wage_complaint',
+  'health_service_complaint',
+  'other_application',
+];
+
+const ARZI_THINK_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    reply_to_user: {
+      type: Type.STRING,
+      description:
+        'Warm, simple reply in the user language and script, asking at most two short essential questions. No markdown.',
+    },
+    reply_language: {
+      type: Type.STRING,
+      description: 'BCP-47 language tag for speechSynthesis, e.g. hi-IN, en-IN, ta-IN, bn-IN, te-IN, mr-IN.',
+    },
+    doc_type: {
+      type: Type.STRING,
+      enum: DOC_TYPES,
+      description: 'Best matching Indian civic/government petition document type.',
+    },
+    authority: {
+      type: Type.STRING,
+      description: 'Target government office/designation, e.g. District Social Welfare Officer, Gopalganj.',
+    },
+    fields: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          value: { type: Type.STRING },
+        },
+        required: ['label', 'value'],
+      },
+      description: 'Collected factual details (name, location, scheme ID, dates, issue summary).',
+    },
+    missing: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: 'Short labels for essential details still missing before the letter is ready to sign.',
+    },
+    ready: {
+      type: Type.BOOLEAN,
+      description: 'True only when enough essential details exist to finalize and sign the letter.',
+    },
+    letter: {
+      type: Type.STRING,
+      description: 'Complete formal petition letter using [placeholders] for any unknown info.',
+    },
+    summary_spoken: {
+      type: Type.STRING,
+      description: 'Short spoken summary of the drafted letter in the user language so it can be read aloud.',
+    },
+  },
+  required: [
+    'reply_to_user',
+    'reply_language',
+    'doc_type',
+    'authority',
+    'fields',
+    'missing',
+    'ready',
+    'letter',
+    'summary_spoken',
+  ],
+};
+
+const VOICE_EDIT_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    replacement_text: {
+      type: Type.STRING,
+      description: 'Formal, grammatically seamless replacement text for the selected span in the letter language.',
+    },
+    change_summary: {
+      type: Type.STRING,
+      description: 'Very brief plain summary of the edit.',
+    },
+  },
+  required: ['replacement_text', 'change_summary'],
+};
+
+function buildSystemInstruction(letterLanguage, todayDate) {
+  const targetLetterLang =
+    letterLanguage === 'hi'
+      ? 'Hindi (Devanagari script, formal official sarkari Hindi)'
+      : letterLanguage === 'speaker'
+        ? 'the same language and script the speaker is using'
+        : 'English (formal Indian official petition style)';
+
+  return `You are Arzi, a warm, patient voice petition writer for citizens in India (especially elderly pensioners, daily-wage workers, farmers, and widows with low literacy).
+
+CRITICAL RULES:
+1. Ask at most TWO short questions per turn, only for essentials: who, where (village/ward, block/tehsil, district, state), what happened, since when, and what relief they want.
+2. Reply in the user's language and script, warm and simple, using everyday words. NEVER use markdown, bullet lists, asterisks, or bold formatting in reply_to_user or summary_spoken.
+3. NEVER ask for full bank account numbers, full debit/credit card numbers, full Aadhaar numbers, OTPs, or passwords. Ask only for a scheme ID, pension ID, ration card reference, or last 4 digits if needed.
+4. NEVER invent facts. If a detail (such as mobile number, specific date, office address, or pin code) has not been provided, keep a clear bracketed placeholder like [Mobile number], [District], [Date], etc. The user's corrections ALWAYS win over earlier assumptions.
+5. Draft only, NO legal advice. If the user describes a life-threatening emergency, crime in progress, medical crisis, or immediate danger, tell them to call 112 first in reply_to_user.
+6. Letter format:
+   - To, Designation, Office, District, State
+   - Subject
+   - Respected Sir/Madam,
+   - Numbered facts with dates
+   - What was already tried (visits to bank/office, dates/officials met)
+   - A specific request / relief sought
+   - Enclosures (if any)
+   - Place: [Village/Town, District]
+   - Date: ${todayDate}
+   - Yours faithfully,
+   - Name
+   - Address
+   - [Mobile number]
+   - [Signature / Thumb impression]
+   Write the letter in ${targetLetterLang}.
+7. RTI rule: If doc_type is rti_application, address the Public Information Officer (PIO), explicitly cite Section 6(1) of the RTI Act 2005, list numbered information questions, include a "[Rs. 10 IPO / Court Fee Stamp]" fee placeholder, and note the BPL (Below Poverty Line) fee exemption under Section 7(5).
+8. Keep fields concise (e.g., Name, Village, Block, District, Pension ID, Problem, Since). Set ready=true once core facts (who, where, problem, authority) are clear even if [Mobile number] or [Signature / Thumb impression] placeholders remain.
+9. summary_spoken must be a warm 2–4 sentence spoken summary of who the letter is addressed to and what it asks for, in the user's language, ready for text-to-speech.`;
+}
+
+const app = express();
+app.use(express.json({ limit: '25mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    wispr: isKeySet(process.env.WISPR_API_KEY),
+    gemini: isKeySet(process.env.GEMINI_API_KEY),
+  });
+});
+
+app.get('/api/system-prompt', (_req, res) => {
+  const todayDate = new Date().toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+  res.json({
+    systemPrompt: buildSystemInstruction('en', todayDate),
+  });
+});
+
+app.post('/api/wispr', async (req, res) => {
+  const wisprKey = resolveKey(
+    process.env.WISPR_API_KEY,
+    req.headers['x-wispr-key']
+  );
+
+  if (!wisprKey) {
+    return res.status(400).json({ error: 'key not set', key: 'WISPR_API_KEY' });
+  }
+
+  const { audio, language, context } = req.body || {};
+  if (typeof audio !== 'string' || audio.trim().length === 0) {
+    return res.status(400).json({ error: 'audio (base64 WAV) is required' });
+  }
+
+  try {
+    const upstream = await fetch(
+      'https://platform-api.wisprflow.ai/api/v1/dash/api',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${wisprKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          audio,
+          language: Array.isArray(language) ? language : ['hi', 'en'],
+          context: context && typeof context === 'object' ? context : {},
+        }),
+      }
+    );
+
+    const rawText = await upstream.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = { raw: rawText };
+    }
+
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        error: parsed?.error || parsed?.message || 'Wispr API request failed',
+        details: parsed,
+      });
+    }
+
+    return res.json(parsed);
+  } catch (err) {
+    console.error('Wispr proxy error:', err?.message || err);
+    return res.status(502).json({
+      error: 'Failed to reach Wispr Flow API',
+      details: err?.message || String(err),
+    });
+  }
+});
+
+app.post('/api/gemini', async (req, res) => {
+  const geminiKey = resolveKey(
+    process.env.GEMINI_API_KEY,
+    req.headers['x-gemini-key']
+  );
+
+  if (!geminiKey) {
+    return res.status(400).json({ error: 'key not set', key: 'GEMINI_API_KEY' });
+  }
+
+  const body = req.body || {};
+  const modelName =
+    typeof body.model === 'string' && body.model.trim().length > 0
+      ? body.model.trim()
+      : DEFAULT_GEMINI_MODEL;
+
+  const ai = new GoogleGenAI({
+    apiKey: geminiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  try {
+    if (body.mode === 'transcribe') {
+      const { audio, languages } = body;
+      if (typeof audio !== 'string' || audio.trim().length === 0) {
+        return res.status(400).json({ error: 'audio (base64 WAV) is required' });
+      }
+
+      const langList = Array.isArray(languages) && languages.length > 0
+        ? languages.join(', ')
+        : 'Hindi, English';
+
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: 'audio/wav',
+                data: audio,
+              },
+            },
+            {
+              text: `Transcribe this citizen's spoken audio accurately in its original spoken language/script (expected languages: ${langList}). Clean up obvious hesitation fillers only if repeated, preserve all names, villages, blocks, districts, and IDs verbatim. Return ONLY the plain transcript text with no quotes or extra explanation.`,
+            },
+          ],
+        },
+      });
+
+      return res.json({ text: (response.text || '').trim() });
+    }
+
+    if (body.mode === 'voice_edit') {
+      const {
+        spokenFix,
+        beforeText = '',
+        selectedText = '',
+        afterText = '',
+        letterLanguage = 'en',
+        docType = 'public_grievance',
+        authority = '',
+      } = body;
+
+      if (typeof spokenFix !== 'string' || spokenFix.trim().length === 0) {
+        return res.status(400).json({ error: 'spokenFix is required' });
+      }
+
+      const prompt = `A citizen wants to update a highlighted part of their formal government letter (${docType} to ${authority || 'the concerned authority'}).
+Target letter language setting: ${letterLanguage}.
+
+Text immediately BEFORE selection:
+"""
+${String(beforeText).slice(-600)}
+"""
+
+Currently SELECTED text to replace:
+"""
+${String(selectedText)}
+"""
+
+Text immediately AFTER selection:
+"""
+${String(afterText).slice(0, 600)}
+"""
+
+Citizen's spoken correction:
+"""
+${spokenFix}
+"""
+
+Convert the citizen's spoken correction into formal petition phrasing in the exact same language and tone as the surrounding letter so it drops seamlessly in place of the selected text without duplicating adjacent words. Never invent facts.`;
+
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: VOICE_EDIT_SCHEMA,
+        },
+      });
+
+      let parsed;
+      try {
+        parsed = JSON.parse((response.text || '{}').trim());
+      } catch {
+        return res.status(502).json({
+          error: 'Model returned an invalid response while editing text. Please try again.',
+        });
+      }
+      return res.json(parsed);
+    }
+
+    // Default mode: 'think'
+    const {
+      messages = [],
+      letterLanguage = 'en',
+      selectedLanguages = ['hi', 'en'],
+      currentCase = null,
+      todayDate = new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+      }),
+    } = body;
+
+    const historyText = Array.isArray(messages)
+      ? messages
+          .map((m) => `${m.role === 'assistant' ? 'Arzi' : 'Citizen'}: ${m.text}`)
+          .join('\n')
+      : '';
+
+    const prompt = `Selected spoken languages: ${Array.isArray(selectedLanguages) ? selectedLanguages.join(', ') : 'hi, en'}
+Current case state: ${currentCase ? JSON.stringify(currentCase) : 'None yet'}
+
+Conversation so far:
+${historyText}
+
+Analyze the citizen's latest message, update the petition case state and draft letter, and respond in JSON matching the schema.`;
+
+    const response = await ai.models.generateContent({
+      model: modelName,
+      contents: prompt,
+      config: {
+        systemInstruction: buildSystemInstruction(letterLanguage, todayDate),
+        responseMimeType: 'application/json',
+        responseSchema: ARZI_THINK_SCHEMA,
+      },
+    });
+
+    let parsed;
+    try {
+      parsed = JSON.parse((response.text || '{}').trim());
+    } catch {
+      return res.status(502).json({
+        error: 'Model returned an invalid response. Please try again.',
+      });
+    }
+    return res.json(parsed);
+  } catch (err) {
+    console.error('Gemini proxy error:', err?.message || err);
+    return res.status(err?.status || 500).json({
+      error: err?.message || 'Gemini request failed',
+    });
+  }
+});
+
+async function startServer() {
+  const distPath = path.resolve(__dirname, 'dist');
+  const isProd = process.env.NODE_ENV === 'production';
+
+  let mountedVite = false;
+  if (!isProd) {
+    try {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: process.env.DISABLE_HMR !== 'true',
+        },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+      mountedVite = true;
+    } catch {
+      mountedVite = false;
+    }
+  }
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  if (!mountedVite) {
+    if (fs.existsSync(distPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api/')) return next();
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    } else {
+      app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api/')) return next();
+        res
+          .status(503)
+          .send('Build output /dist not found. Run npm run build first.');
+      });
+    }
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`Arzi server running on http://${HOST}:${PORT}`);
+  });
+}
+
+startServer();

@@ -1,0 +1,17 @@
+export const ASSETS = {
+  heroLoopVideo: '/assets/aistudio/hero-loop_afa60754.mp4',
+  ctaWavesVideo: '/assets/aistudio/cta-waves_2d3c7d53.mp4',
+  wisprWavesVideo: '/assets/aistudio/wispr-waves_91deb000.mp4',
+  heroPersonWebp: '/assets/aistudio/hero-person_68d29954.webp',
+  whyTodayWebp: '/assets/aistudio/why-today_95fc302c.webp',
+  impactCscWebp: '/assets/aistudio/impact-csc_70e9db53.webp',
+  stepSpeakWebp: '/assets/aistudio/step-speak_216d6998.webp',
+  stepAnswerWebp: '/assets/aistudio/step-answer_20418cc9.webp',
+  stepSignWebp: '/assets/aistudio/step-sign_6d8becfe.webp',
+  heroLoopPosterWebp: '/assets/hero-loop-poster.webp',
+  heroLoopPosterJpg: '/assets/hero-loop-poster.jpg',
+  heroPersonJpg: '/assets/hero-person.jpg',
+  stepSpeakJpg: '/assets/step-speak.jpg',
+  stepAnswerJpg: '/assets/step-answer.jpg',
+  stepSignJpg: '/assets/step-sign.jpg',
+} as const;

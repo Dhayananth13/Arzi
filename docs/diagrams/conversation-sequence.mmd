@@ -1,0 +1,19 @@
+sequenceDiagram
+    autonumber
+    actor U as Citizen
+    participant A as Arzi (browser)
+    participant S as server.js
+    participant W as Wispr Flow
+    participant G as Gemini
+    U->>A: Taps mic and speaks
+    A->>A: Encode 16 kHz mono WAV
+    A->>S: POST /api/wispr {audio, language, context}
+    S->>W: Authorization: Bearer WISPR_API_KEY
+    W-->>S: {text, detected_language}
+    S-->>A: Clean text
+    A->>S: POST /api/gemini {conversation, responseSchema}
+    S->>G: x-goog-api-key
+    G-->>S: {reply_to_user, doc_type, fields, missing, ready, letter}
+    S-->>A: Case JSON
+    A->>A: Update case card and letter
+    A-->>U: Speaks the reply in the user's language
