@@ -40,6 +40,8 @@ flowchart TD
 
 ## 2. System architecture
 
+<p align="center"><img src="diagrams/architecture.svg" width="900" alt="Arzi system architecture: React browser app, Node server holding API keys, Wispr Flow and Gemini APIs" /></p>
+
 ```mermaid
 flowchart LR
     subgraph Browser["Browser · React app (src/App.tsx)"]
