@@ -10,7 +10,67 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
-const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
+const HARDCODED_DEFAULT_MODEL = 'gemini-4-hydrogen';
+
+const LEGACY_INVALID_MODELS = new Set([
+  'gemini-3.5-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+]);
+
+function isValidGeminiModelName(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('your-') || trimmed.startsWith('MY_')) return false;
+  if (LEGACY_INVALID_MODELS.has(trimmed)) return false;
+  return /^[a-z0-9][a-z0-9._-]*$/i.test(trimmed) && trimmed.startsWith('gemini-');
+}
+
+const DEFAULT_GEMINI_MODEL = isValidGeminiModelName(process.env.GEMINI_MODEL)
+  ? process.env.GEMINI_MODEL.trim()
+  : HARDCODED_DEFAULT_MODEL;
+
+function normalizeModelName(requested) {
+  if (isValidGeminiModelName(requested)) {
+    return requested.trim();
+  }
+  return DEFAULT_GEMINI_MODEL;
+}
+
+function extractGeminiErrorMessage(err) {
+  const raw = err?.message || 'Gemini request failed';
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.error?.message) return parsed.error.message;
+  } catch {
+    // Plain string error message
+  }
+  return raw;
+}
+
+async function generateContentWithRetry(ai, params, fallbackModel = FALLBACK_GEMINI_MODEL) {
+  try {
+    return await ai.models.generateContent(params);
+  } catch (err) {
+    const status = Number(err?.status || 0);
+    const msg = String(err?.message || '');
+    const isTransient = status === 503 || status === 429 || msg.includes('UNAVAILABLE');
+    if (isTransient && fallbackModel && params.model !== fallbackModel) {
+      return await ai.models.generateContent({
+        ...params,
+        model: fallbackModel,
+      });
+    }
+    throw err;
+  }
+}
 
 function isKeySet(value) {
   return (
@@ -246,10 +306,7 @@ app.post('/api/gemini', async (req, res) => {
   }
 
   const body = req.body || {};
-  const modelName =
-    typeof body.model === 'string' && body.model.trim().length > 0
-      ? body.model.trim()
-      : DEFAULT_GEMINI_MODEL;
+  const modelName = normalizeModelName(body.model);
 
   const ai = new GoogleGenAI({
     apiKey: geminiKey,
@@ -271,22 +328,26 @@ app.post('/api/gemini', async (req, res) => {
         ? languages.join(', ')
         : 'Hindi, English';
 
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: 'audio/wav',
-                data: audio,
+      const response = await generateContentWithRetry(
+        ai,
+        {
+          model: TRANSCRIBE_GEMINI_MODEL,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: 'audio/wav',
+                  data: audio,
+                },
               },
-            },
-            {
-              text: `Transcribe this citizen's spoken audio accurately in its original spoken language/script (expected languages: ${langList}). Clean up obvious hesitation fillers only if repeated, preserve all names, villages, blocks, districts, and IDs verbatim. Return ONLY the plain transcript text with no quotes or extra explanation.`,
-            },
-          ],
+              {
+                text: `Transcribe this citizen's spoken audio accurately in its original spoken language/script (expected languages: ${langList}). Clean up obvious hesitation fillers only if repeated, preserve all names, villages, blocks, districts, and IDs verbatim. Return ONLY the plain transcript text with no quotes or extra explanation.`,
+              },
+            ],
+          },
         },
-      });
+        modelName
+      );
 
       return res.json({ text: (response.text || '').trim() });
     }
@@ -331,7 +392,7 @@ ${spokenFix}
 
 Convert the citizen's spoken correction into formal petition phrasing in the exact same language and tone as the surrounding letter so it drops seamlessly in place of the selected text without duplicating adjacent words. Never invent facts.`;
 
-      const response = await ai.models.generateContent({
+      const response = await generateContentWithRetry(ai, {
         model: modelName,
         contents: prompt,
         config: {
@@ -378,7 +439,7 @@ ${historyText}
 
 Analyze the citizen's latest message, update the petition case state and draft letter, and respond in JSON matching the schema.`;
 
-    const response = await ai.models.generateContent({
+    const response = await generateContentWithRetry(ai, {
       model: modelName,
       contents: prompt,
       config: {
@@ -398,9 +459,10 @@ Analyze the citizen's latest message, update the petition case state and draft l
     }
     return res.json(parsed);
   } catch (err) {
-    console.error('Gemini proxy error:', err?.message || err);
+    const cleanMessage = extractGeminiErrorMessage(err);
+    console.error('Gemini proxy error:', cleanMessage);
     return res.status(err?.status || 500).json({
-      error: err?.message || 'Gemini request failed',
+      error: cleanMessage,
     });
   }
 });

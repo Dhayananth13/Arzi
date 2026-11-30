@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Eye, EyeOff } from 'lucide-react';
 import {
   AppSettings,
@@ -22,6 +22,12 @@ export function SettingsModal({
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [showWisprKey, setShowWisprKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(settings);
+    }
+  }, [open, settings]);
 
   if (!open) return null;
 
@@ -147,7 +153,7 @@ export function SettingsModal({
               onChange={(e) =>
                 setDraft({ ...draft, geminiModel: e.target.value })
               }
-              placeholder="gemini-3.5-flash"
+              placeholder="gemini-4-hydrogen"
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-sm text-[#1d2a4d]"
             />
           </div>

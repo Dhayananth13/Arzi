@@ -39,7 +39,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   speechEngine: 'auto',
   wisprKey: '',
   geminiKey: '',
-  geminiModel: 'gemini-3.5-flash',
+  geminiModel: 'gemini-4-hydrogen',
   letterLanguage: 'en',
   speakReplies: true,
 };
@@ -49,10 +49,14 @@ function loadSettings(): AppSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
+    const merged: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
     };
+    if (!merged.geminiModel || merged.geminiModel.trim() === 'gemini-3.5-flash') {
+      merged.geminiModel = DEFAULT_SETTINGS.geminiModel;
+    }
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }
