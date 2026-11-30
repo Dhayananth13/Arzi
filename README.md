@@ -4,6 +4,8 @@
 
 **बोलिए, अर्ज़ी हम लिखेंगे — Speak it. We'll write it.**
 
+**[▶ Try Arzi live](https://arzi-voice-petition-writer.ai.studio)** · [Demo video](https://www.youtube.com/watch?v=bq0oWM2jVps)
+
 A voice-first civic petition writer for India that turns spoken problems in any Indian language into formal government applications, reads them back, and lets citizens fix any line by voice.
 
 ![Voice-first](https://img.shields.io/badge/voice--first-b3261e?style=flat-square)
@@ -13,13 +15,13 @@ A voice-first civic petition writer for India that turns spoken problems in any 
 ![Node 20](https://img.shields.io/badge/node-20-2f6b3a?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-555555?style=flat-square)
 
-**India Runs on Voice · Scaler × Wispr Flow hackathon · Theme: Public infrastructure and civic services**
+**India Runs on Voice · Scaler × Wispr Flow hackathon · Track: Civic services**
 
 [The problem](#-the-problem) · [How it works](#-how-it-works) · [Wispr Flow](#%EF%B8%8F-built-around-wispr-flow) · [Quick start](#-quick-start) · [Demo](#-demo) · [Testing](#-testing)
 
 <br />
 
-<img src="docs/screenshots/hero.png" width="900" alt="Arzi voice petition writer main screen" />
+![Arzi demo](docs/screenshots/demo.gif)
 
 </div>
 
@@ -99,7 +101,7 @@ flowchart TD
 
 ### System architecture
 
-<p align="center"><img src="docs/diagrams/architecture.svg" width="900" alt="Arzi system architecture: React browser app, Node server holding API keys, Wispr Flow and Gemini APIs" /></p>
+<p align="center"><img src="docs/diagrams/architecture.svg" width="900" alt="Arzi architecture: React app, Node server holding API keys, Wispr Flow and Gemini" /></p>
 
 <details>
 <summary>Mermaid version</summary>
@@ -152,11 +154,19 @@ Every live voice recording is resampled in the browser via `OfflineAudioContext`
 | `context.textbox_contents` | `{ before_text (≤ 600 chars), selected_text, after_text (≤ 600 chars) }` | Formats spoken voice-edit fixes to fit that exact spot in the letter. |
 
 <p align="center">
-  <img src="docs/screenshots/filler-removal.png" width="440" alt="Wispr Flow hesitation filler removal in Demo" />
-  <img src="docs/screenshots/voice-edit.png" width="440" alt="Inline voice edit replacing selected letter text" />
+  <img src="docs/screenshots/home.png" width="440" alt="Arzi case file filling in from a spoken Hindi pension complaint" />
+  <img src="docs/screenshots/letter.png" width="440" alt="Formal application letter drafted by Arzi, ready to sign" />
 </p>
 
 See [docs/wispr-integration.md](docs/wispr-integration.md) for the complete request payload, field-by-field mapping, and fallback chain.
+
+---
+
+## 🎙️ How we built it — hands-free with Wispr Flow
+
+- Product prompts, Gemini system instructions and README were dictated using Wispr Flow (Hindi/English/Tamil mix).
+- Code changes in Google AI Studio were described by voice through Flow instead of typing.
+- Flow's own strengths — filler removal, self-correction, Indian names/IDs — became Arzi's core features.
 
 ---
 
@@ -165,8 +175,8 @@ See [docs/wispr-integration.md](docs/wispr-integration.md) for the complete requ
 ### Run with Docker (recommended)
 
 ```bash
-git clone <your-repo-url>
-cd arzi
+git clone https://github.com/Dhayananth13/Arzi.git
+cd Arzi
 docker compose up --build
 ```
 
@@ -205,7 +215,8 @@ For hot development with Vite middleware on port 3000, run `npm run dev`.
 
 ## 🎬 Demo
 
-**Demo video:** add YouTube link · **Pitch deck:** add PDF link · **Live link:** optional
+🔴 **Live app:** https://arzi-voice-petition-writer.ai.studio  
+🎬 **Demo video:** https://www.youtube.com/watch?v=bq0oWM2jVps
 
 ### Try it in 60 seconds
 
@@ -313,9 +324,15 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both `npm test` and a full `doc
 
 ---
 
-## 🙌 Built by voice
+## 🙌 Built by Team Protocol Pioneers
 
-Built for **India Runs on Voice** (Scaler × Wispr Flow) by **Team Protocol Pioneers**.
+Built for **India Runs on Voice** (Scaler × Wispr Flow · Track: Civic services).
+
+| Name | Role | GitHub |
+| --- | --- | --- |
+| Nagarajan R | Team management and build | [@Nagaraj1399](https://github.com/Nagaraj1399) |
+| Dhayananth G B | Site designing and build | [@Dhayananth13](https://github.com/Dhayananth13) |
+| Basil Ahamed | Build and testing | — |
 
 ## 📄 License
 
