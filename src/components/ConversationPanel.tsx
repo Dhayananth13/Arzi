@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Mic, Square, Send, Volume2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, Square, Send, Volume2, RotateCcw } from 'lucide-react';
 import {
   ChatMessage,
   LANGUAGE_OPTIONS,
@@ -17,6 +17,7 @@ interface ConversationPanelProps {
   keyWarningText: string | null;
   onToggleMic: () => void;
   onSendText: (text: string) => void;
+  onRetryMessage?: (msg: ChatMessage) => void;
   onStopSpeaking: () => void;
 }
 
@@ -31,10 +32,15 @@ export function ConversationPanel({
   keyWarningText,
   onToggleMic,
   onSendText,
+  onRetryMessage,
   onStopSpeaking,
 }: ConversationPanelProps) {
   const [typedInput, setTypedInput] = useState('');
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const selectedLanguageSet = useMemo(
+    () => new Set(selectedLanguages),
+    [selectedLanguages]
+  );
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -72,7 +78,7 @@ export function ConversationPanel({
         </div>
         <div className="flex flex-wrap gap-2">
           {LANGUAGE_OPTIONS.map((lang) => {
-            const active = selectedLanguages.includes(lang.code);
+            const active = selectedLanguageSet.has(lang.code);
             return (
               <button
                 key={lang.code}
@@ -117,25 +123,41 @@ export function ConversationPanel({
               return (
                 <div
                   key={msg.id}
-                  className="max-w-full self-center break-words rounded-xl border border-[#1d2a4d]/20 bg-[#f6f1e7] px-4 py-2 text-center text-sm font-medium text-[#1d2a4d]"
+                  className={`max-w-full self-center break-words rounded-xl border border-[#1d2a4d]/20 bg-[#f6f1e7] px-4 py-2 text-center text-sm font-medium text-[#1d2a4d] transition-opacity ${
+                    msg.isOptimistic ? 'opacity-75' : ''
+                  }`}
                 >
                   {msg.text}
+                  {msg.isOptimistic && (
+                    <span className="ml-2 text-xs text-[#1d2a4d]/60">
+                      (refining…)
+                    </span>
+                  )}
                 </div>
               );
             }
 
             const isUser = msg.role === 'user';
+            const isFailed = msg.status === 'error';
+            const isPending = Boolean(msg.isOptimistic || msg.status === 'sending');
             return (
               <div
                 key={msg.id}
-                className={`max-w-[90%] break-words rounded-2xl px-4 py-3 text-base leading-relaxed shadow-xs ${
+                className={`max-w-[90%] break-words rounded-2xl px-4 py-3 text-base leading-relaxed shadow-xs transition-opacity ${
                   isUser
-                    ? 'self-end rounded-br-sm bg-[#1d2a4d] text-white'
+                    ? isFailed
+                      ? 'self-end rounded-br-sm border-2 border-[#b3261e] bg-[#1d2a4d]/90 text-white'
+                      : 'self-end rounded-br-sm bg-[#1d2a4d] text-white'
                     : 'self-start rounded-bl-sm border border-[#1d2a4d]/20 bg-[#f6f1e7] text-[#1d2a4d]'
-                }`}
+                } ${isPending ? 'opacity-80' : ''}`}
               >
-                <div className="mb-1 text-xs font-bold uppercase tracking-wider opacity-70">
-                  {isUser ? 'Citizen / आप' : 'Arzi / अर्ज़ी'}
+                <div className="mb-1 flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-wider opacity-70">
+                  <span>{isUser ? 'Citizen / आप' : 'Arzi / अर्ज़ी'}</span>
+                  {isPending && !isFailed && (
+                    <span className="font-medium normal-case tracking-normal">
+                      {isUser ? 'Sending…' : 'Drafting…'}
+                    </span>
+                  )}
                 </div>
 
                 {msg.demoSegments ? (
@@ -159,6 +181,20 @@ export function ConversationPanel({
                   <p className="whitespace-pre-wrap text-base leading-relaxed">
                     {msg.text}
                   </p>
+                )}
+
+                {isFailed && onRetryMessage && (
+                  <div className="mt-2 flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onRetryMessage(msg)}
+                      disabled={isBusy}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white px-3 py-1 text-xs font-bold text-[#b3261e] hover:bg-red-50 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Retry</span>
+                    </button>
+                  </div>
                 )}
               </div>
             );

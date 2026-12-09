@@ -17,6 +17,7 @@ interface LetterCardProps {
   summarySpoken: string;
   replyLanguage: string;
   isVoiceEditing: boolean;
+  isRefiningEdit?: boolean;
   isBusy: boolean;
   onChangeLetter: (next: string) => void;
   onReadAloud: () => void;
@@ -64,6 +65,7 @@ export function LetterCard({
   letter,
   summarySpoken,
   isVoiceEditing,
+  isRefiningEdit = false,
   isBusy,
   onChangeLetter,
   onReadAloud,
@@ -300,6 +302,12 @@ export function LetterCard({
             )}
           </button>
         </div>
+
+        {isRefiningEdit && (
+          <p aria-live="polite" className="mt-2 text-xs font-semibold text-[#1d2a4d]/75">
+            Applied your spoken fix — polishing formal phrasing…
+          </p>
+        )}
 
         {selectionHint && (
           <p className="mt-2 text-xs font-semibold text-[#b3261e]">

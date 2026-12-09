@@ -45,6 +45,9 @@ export const LANGUAGE_OPTIONS: LanguageOption[] = [
   { code: 'mr', name: 'Marathi', nativeName: 'मराठी', bcp47: 'mr-IN' },
 ];
 
+export const LANGUAGE_OPTIONS_BY_CODE: ReadonlyMap<LanguageCode, LanguageOption> =
+  new Map(LANGUAGE_OPTIONS.map((option) => [option.code, option]));
+
 export interface CaseField {
   label: string;
   value: string;
@@ -72,6 +75,8 @@ export interface ChatMessage {
   text: string;
   language?: string;
   isEditNote?: boolean;
+  isOptimistic?: boolean;
+  status?: 'sending' | 'sent' | 'error';
   demoSegments?: DemoSegment[];
   fadeFillers?: boolean;
 }

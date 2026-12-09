@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Mic, Play, ArrowDown } from 'lucide-react';
 import { ASSETS } from '../assets';
 
@@ -17,29 +17,83 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-function useAvailableAsset(
-  url: string,
-  expectedContentTypePrefix: 'video/' | 'image/'
-): boolean {
-  const [available, setAvailable] = useState(false);
+type AssetManifest = Record<string, string>;
+
+let cachedManifest: AssetManifest | null = null;
+let manifestInFlight: Promise<AssetManifest> | null = null;
+
+function fetchAssetManifestOnce(): Promise<AssetManifest> {
+  if (cachedManifest) return Promise.resolve(cachedManifest);
+  if (!manifestInFlight) {
+    manifestInFlight = fetch('/api/assets-manifest')
+      .then((res) => (res.ok ? res.json() : { assets: {} }))
+      .then((data: { assets?: AssetManifest }) => {
+        cachedManifest = data?.assets && typeof data.assets === 'object' ? data.assets : {};
+        return cachedManifest;
+      })
+      .catch(() => {
+        manifestInFlight = null;
+        return {};
+      });
+  }
+  return manifestInFlight;
+}
+
+function useAssetManifest(): AssetManifest {
+  const [manifest, setManifest] = useState<AssetManifest>(() => cachedManifest || {});
 
   useEffect(() => {
     let active = true;
-    fetch(url, { method: 'HEAD' })
-      .then((res) => {
-        if (!active) return;
-        const ct = res.headers.get('content-type') || '';
-        setAvailable(res.ok && ct.startsWith(expectedContentTypePrefix));
-      })
-      .catch(() => {
-        if (active) setAvailable(false);
-      });
+    fetchAssetManifestOnce().then((next) => {
+      if (active) setManifest(next);
+    });
     return () => {
       active = false;
     };
-  }, [url, expectedContentTypePrefix]);
+  }, []);
 
-  return available;
+  return manifest;
+}
+
+function hasAsset(
+  manifest: AssetManifest,
+  url: string,
+  expectedContentTypePrefix: 'video/' | 'image/'
+): boolean {
+  const mime = manifest[url];
+  return typeof mime === 'string' && mime.startsWith(expectedContentTypePrefix);
+}
+
+function useNearViewport(
+  ref: React.RefObject<Element | null>,
+  enabled: boolean,
+  rootMargin = '250px'
+): boolean {
+  const [isNear, setIsNear] = useState(!enabled);
+
+  useEffect(() => {
+    if (!enabled || isNear) return;
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setIsNear(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsNear(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [enabled, isNear, ref, rootMargin]);
+
+  return isNear;
 }
 
 interface AssetImageProps {
@@ -58,6 +112,8 @@ function AssetImage({
   fallbackTitle,
 }: AssetImageProps) {
   const [failed, setFailed] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const shouldLoad = useNearViewport(containerRef, lazy, '300px');
 
   if (failed) {
     return (
@@ -70,14 +126,52 @@ function AssetImage({
   }
 
   return (
-    <img
-      src={src}
-      alt={alt}
-      loading={lazy ? 'lazy' : undefined}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className={className}
-    />
+    <div ref={containerRef} className="h-full w-full">
+      {shouldLoad ? (
+        <img
+          src={src}
+          alt={alt}
+          loading={lazy ? 'lazy' : 'eager'}
+          decoding="async"
+          fetchPriority={lazy ? 'low' : 'high'}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className={className}
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          className="h-full w-full animate-pulse bg-[#1d2a4d]/5"
+        />
+      )}
+    </div>
+  );
+}
+
+interface LazyBackgroundVideoProps {
+  src: string;
+  className: string;
+}
+
+function LazyBackgroundVideo({ src, className }: LazyBackgroundVideoProps) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const isNear = useNearViewport(wrapperRef, true, '200px');
+
+  return (
+    <div ref={wrapperRef} aria-hidden="true" className="pointer-events-none absolute inset-0">
+      {isNear && (
+        <video
+          src={src}
+          muted
+          autoPlay
+          loop
+          playsInline
+          preload="none"
+          aria-hidden="true"
+          className={className}
+        />
+      )}
+    </div>
   );
 }
 
@@ -91,9 +185,10 @@ export function HeroShowcase({
   onRunDemo,
 }: HeroShowcaseProps) {
   const reducedMotion = usePrefersReducedMotion();
-  const hasHeroVideo = useAvailableAsset(ASSETS.heroLoopVideo, 'video/');
-  const hasPosterWebp = useAvailableAsset(ASSETS.heroLoopPosterWebp, 'image/');
-  const hasHeroWebp = useAvailableAsset(ASSETS.heroPersonWebp, 'image/');
+  const manifest = useAssetManifest();
+  const hasHeroVideo = hasAsset(manifest, ASSETS.heroLoopVideo, 'video/');
+  const hasPosterWebp = hasAsset(manifest, ASSETS.heroLoopPosterWebp, 'image/');
+  const hasHeroWebp = hasAsset(manifest, ASSETS.heroPersonWebp, 'image/');
 
   const posterSrc = hasPosterWebp
     ? ASSETS.heroLoopPosterWebp
@@ -155,6 +250,7 @@ export function HeroShowcase({
               autoPlay
               loop
               playsInline
+              preload="metadata"
               aria-label="Kamla speaking her civic problem into a smartphone"
               className="h-full w-full object-cover object-top"
             />
@@ -183,13 +279,14 @@ export function StorySections({
   onRunDemo,
 }: StorySectionsProps) {
   const reducedMotion = usePrefersReducedMotion();
-  const hasSpeakWebp = useAvailableAsset(ASSETS.stepSpeakWebp, 'image/');
-  const hasAnswerWebp = useAvailableAsset(ASSETS.stepAnswerWebp, 'image/');
-  const hasSignWebp = useAvailableAsset(ASSETS.stepSignWebp, 'image/');
-  const hasTodayWebp = useAvailableAsset(ASSETS.whyTodayWebp, 'image/');
-  const hasImpactWebp = useAvailableAsset(ASSETS.impactCscWebp, 'image/');
-  const hasWisprVideo = useAvailableAsset(ASSETS.wisprWavesVideo, 'video/');
-  const hasCtaVideo = useAvailableAsset(ASSETS.ctaWavesVideo, 'video/');
+  const manifest = useAssetManifest();
+  const hasSpeakWebp = hasAsset(manifest, ASSETS.stepSpeakWebp, 'image/');
+  const hasAnswerWebp = hasAsset(manifest, ASSETS.stepAnswerWebp, 'image/');
+  const hasSignWebp = hasAsset(manifest, ASSETS.stepSignWebp, 'image/');
+  const hasTodayWebp = hasAsset(manifest, ASSETS.whyTodayWebp, 'image/');
+  const hasImpactWebp = hasAsset(manifest, ASSETS.impactCscWebp, 'image/');
+  const hasWisprVideo = hasAsset(manifest, ASSETS.wisprWavesVideo, 'video/');
+  const hasCtaVideo = hasAsset(manifest, ASSETS.ctaWavesVideo, 'video/');
 
   const steps = [
     {
@@ -355,14 +452,9 @@ export function StorySections({
         className="relative overflow-hidden rounded-2xl bg-[#0D0607] p-6 text-white shadow-md sm:p-10"
       >
         {hasWisprVideo && !reducedMotion ? (
-          <video
+          <LazyBackgroundVideo
             src={ASSETS.wisprWavesVideo}
-            muted
-            autoPlay
-            loop
-            playsInline
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+            className="h-full w-full object-cover opacity-55"
           />
         ) : (
           <svg
@@ -402,14 +494,9 @@ export function StorySections({
         className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#D52515] to-[#F54D34] p-6 text-white shadow-md sm:p-10"
       >
         {hasCtaVideo && !reducedMotion && (
-          <video
+          <LazyBackgroundVideo
             src={ASSETS.ctaWavesVideo}
-            muted
-            autoPlay
-            loop
-            playsInline
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            className="h-full w-full object-cover"
           />
         )}
         <div

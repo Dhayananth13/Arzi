@@ -131,6 +131,18 @@ test('Server smoke tests with no keys (port 3901)', async (t) => {
     assert.deepEqual(body, { error: 'key not set', key: 'WISPR_API_KEY' });
   });
 
+  await t.test('GET /api/assets-manifest returns cached asset map', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/assets-manifest');
+    assert.equal(res.status, 200);
+    assert.ok(
+      (res.headers.get('cache-control') || '').includes('max-age='),
+      'assets-manifest must include Cache-Control max-age'
+    );
+    const body = await res.json();
+    assert.equal(typeof body.assets, 'object');
+    assert.equal(body.assets['/assets/aistudio/hero-loop_afa60754.mp4'], 'video/mp4');
+  });
+
   await t.test('Unknown API route returns 404', async () => {
     const res = await fetch('http://127.0.0.1:3901/api/does-not-exist');
     assert.equal(res.status, 404);

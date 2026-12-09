@@ -180,7 +180,14 @@ const VOICE_EDIT_SCHEMA = {
   required: ['replacement_text', 'change_summary'],
 };
 
+const SYSTEM_INSTRUCTION_CACHE = new Map();
+const MAX_PROMPT_CACHE_SIZE = 24;
+
 function buildSystemInstruction(letterLanguage, todayDate) {
+  const cacheKey = `${letterLanguage}:${todayDate}`;
+  const cached = SYSTEM_INSTRUCTION_CACHE.get(cacheKey);
+  if (cached) return cached;
+
   const targetLetterLang =
     letterLanguage === 'hi'
       ? 'Hindi (Devanagari script, formal official sarkari Hindi)'
@@ -188,7 +195,7 @@ function buildSystemInstruction(letterLanguage, todayDate) {
         ? 'the same language and script the speaker is using'
         : 'English (formal Indian official petition style)';
 
-  return `You are Arzi, a warm, patient voice petition writer for citizens in India (especially elderly pensioners, daily-wage workers, farmers, and widows with low literacy).
+  const instruction = `You are Arzi, a warm, patient voice petition writer for citizens in India (especially elderly pensioners, daily-wage workers, farmers, and widows with low literacy).
 
 CRITICAL RULES:
 1. Ask at most TWO short questions per turn, only for essentials: who, where (village/ward, block/tehsil, district, state), what happened, since when, and what relief they want.
@@ -215,16 +222,105 @@ CRITICAL RULES:
 7. RTI rule: If doc_type is rti_application, address the Public Information Officer (PIO), explicitly cite Section 6(1) of the RTI Act 2005, list numbered information questions, include a "[Rs. 10 IPO / Court Fee Stamp]" fee placeholder, and note the BPL (Below Poverty Line) fee exemption under Section 7(5).
 8. Keep fields concise (e.g., Name, Village, Block, District, Pension ID, Problem, Since). Set ready=true once core facts (who, where, problem, authority) are clear even if [Mobile number] or [Signature / Thumb impression] placeholders remain.
 9. summary_spoken must be a warm 2–4 sentence spoken summary of who the letter is addressed to and what it asks for, in the user's language, ready for text-to-speech.`;
+
+  if (SYSTEM_INSTRUCTION_CACHE.size >= MAX_PROMPT_CACHE_SIZE) {
+    const oldestKey = SYSTEM_INSTRUCTION_CACHE.keys().next().value;
+    if (oldestKey !== undefined) SYSTEM_INSTRUCTION_CACHE.delete(oldestKey);
+  }
+  SYSTEM_INSTRUCTION_CACHE.set(cacheKey, instruction);
+  return instruction;
+}
+
+const GEMINI_CLIENT_CACHE = new Map();
+const MAX_CLIENT_CACHE_SIZE = 16;
+
+function getGeminiClient(apiKey) {
+  let client = GEMINI_CLIENT_CACHE.get(apiKey);
+  if (!client) {
+    if (GEMINI_CLIENT_CACHE.size >= MAX_CLIENT_CACHE_SIZE) {
+      const oldestKey = GEMINI_CLIENT_CACHE.keys().next().value;
+      if (oldestKey !== undefined) GEMINI_CLIENT_CACHE.delete(oldestKey);
+    }
+    client = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    GEMINI_CLIENT_CACHE.set(apiKey, client);
+  }
+  return client;
+}
+
+const MEDIA_MIME_BY_EXT = new Map([
+  ['.mp4', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.webp', 'image/webp'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.png', 'image/png'],
+  ['.svg', 'image/svg+xml'],
+]);
+
+let cachedAssetManifest = null;
+
+function buildAssetManifest() {
+  if (cachedAssetManifest) return cachedAssetManifest;
+
+  const manifest = {};
+  const assetRoots = [
+    path.resolve(__dirname, 'public', 'assets'),
+    path.resolve(__dirname, 'dist', 'assets'),
+  ];
+
+  const scanDir = (dirPath, urlPrefix) => {
+    if (!fs.existsSync(dirPath)) return;
+    let entries;
+    try {
+      entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('._') || entry.name === '.DS_Store') continue;
+      const fullPath = path.join(dirPath, entry.name);
+      const urlPath = `${urlPrefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        scanDir(fullPath, urlPath);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        const mime = MEDIA_MIME_BY_EXT.get(ext);
+        if (mime && !manifest[urlPath]) {
+          manifest[urlPath] = mime;
+        }
+      }
+    }
+  };
+
+  for (const root of assetRoots) {
+    scanDir(root, '/assets');
+  }
+
+  cachedAssetManifest = manifest;
+  return manifest;
 }
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
 
 app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'private, max-age=30');
   res.json({
     wispr: isKeySet(process.env.WISPR_API_KEY),
     gemini: isKeySet(process.env.GEMINI_API_KEY),
   });
+});
+
+app.get('/api/assets-manifest', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+  res.json({ assets: buildAssetManifest() });
 });
 
 app.get('/api/system-prompt', (_req, res) => {
@@ -233,6 +329,7 @@ app.get('/api/system-prompt', (_req, res) => {
     month: 'long',
     year: 'numeric',
   });
+  res.setHeader('Cache-Control', 'public, max-age=3600');
   res.json({
     systemPrompt: buildSystemInstruction('en', todayDate),
   });
@@ -308,14 +405,7 @@ app.post('/api/gemini', async (req, res) => {
   const body = req.body || {};
   const modelName = normalizeModelName(body.model);
 
-  const ai = new GoogleGenAI({
-    apiKey: geminiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  const ai = getGeminiClient(geminiKey);
 
   try {
     if (body.mode === 'transcribe') {
@@ -495,9 +585,24 @@ async function startServer() {
 
   if (!mountedVite) {
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      app.use(
+        express.static(distPath, {
+          etag: true,
+          lastModified: true,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            } else if (/[-_][a-f0-9]{8,}\.(js|css|webp|mp4|png|jpg)$/i.test(filePath)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            } else {
+              res.setHeader('Cache-Control', 'public, max-age=86400');
+            }
+          },
+        })
+      );
       app.get('*', (req, res, next) => {
         if (req.path.startsWith('/api/')) return next();
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distPath, 'index.html'));
       });
     } else {

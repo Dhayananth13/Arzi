@@ -1,4 +1,4 @@
-import { CaseField, LANGUAGE_OPTIONS, LanguageCode } from '../types';
+import { CaseField, LANGUAGE_OPTIONS_BY_CODE, LanguageCode } from '../types';
 
 export const CORE_DICTIONARY_TERMS = [
   'RTI',
@@ -16,6 +16,9 @@ export const CORE_DICTIONARY_TERMS = [
 
 const DATE_OR_TIME_REGEX =
   /(\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{4}|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec|months?|years?|days?|since)\b|^\d+$)/i;
+
+const EXCLUDED_FIELD_LABEL_REGEX =
+  /date|since|last|period|month|problem|issue|summary/i;
 
 export function buildDictionaryContext(
   fields: CaseField[],
@@ -35,17 +38,7 @@ export function buildDictionaryContext(
   };
 
   for (const field of fields) {
-    const labelLower = field.label.toLowerCase();
-    if (
-      labelLower.includes('date') ||
-      labelLower.includes('since') ||
-      labelLower.includes('last') ||
-      labelLower.includes('period') ||
-      labelLower.includes('month') ||
-      labelLower.includes('problem') ||
-      labelLower.includes('issue') ||
-      labelLower.includes('summary')
-    ) {
+    if (EXCLUDED_FIELD_LABEL_REGEX.test(field.label)) {
       continue;
     }
 
@@ -89,6 +82,42 @@ export function extractUserName(fields: CaseField[]): {
   };
 }
 
+interface VoiceIndex {
+  exact: Map<string, SpeechSynthesisVoice>;
+  byPrefix: Map<string, SpeechSynthesisVoice>;
+}
+
+let cachedVoiceIndex: VoiceIndex | null = null;
+let voicesListenerAttached = false;
+
+function getVoiceIndex(): VoiceIndex {
+  if (cachedVoiceIndex && cachedVoiceIndex.exact.size > 0) {
+    return cachedVoiceIndex;
+  }
+
+  const exact = new Map<string, SpeechSynthesisVoice>();
+  const byPrefix = new Map<string, SpeechSynthesisVoice>();
+
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (!voicesListenerAttached) {
+      voicesListenerAttached = true;
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        cachedVoiceIndex = null;
+      });
+    }
+    const voices = window.speechSynthesis.getVoices();
+    for (const voice of voices) {
+      const fullTag = voice.lang.toLowerCase();
+      if (!exact.has(fullTag)) exact.set(fullTag, voice);
+      const prefix = fullTag.split('-')[0];
+      if (prefix && !byPrefix.has(prefix)) byPrefix.set(prefix, voice);
+    }
+  }
+
+  cachedVoiceIndex = { exact, byPrefix };
+  return cachedVoiceIndex;
+}
+
 export function speakText(
   text: string,
   lang = 'hi-IN',
@@ -105,11 +134,11 @@ export function speakText(
     utterance.lang = lang;
     utterance.rate = 0.95;
 
-    const voices = window.speechSynthesis.getVoices();
-    const langPrefix = lang.split('-')[0].toLowerCase();
+    const voiceIndex = getVoiceIndex();
+    const lowerLang = lang.toLowerCase();
+    const langPrefix = lowerLang.split('-')[0];
     const matchedVoice =
-      voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      voiceIndex.exact.get(lowerLang) || voiceIndex.byPrefix.get(langPrefix);
     if (matchedVoice) {
       utterance.voice = matchedVoice;
     }
@@ -173,7 +202,7 @@ export function runBrowserSpeechRecognition(
 
   const recognition = new Ctor();
   const primaryLang =
-    LANGUAGE_OPTIONS.find((l) => l.code === selectedLanguages[0])?.bcp47 || 'hi-IN';
+    LANGUAGE_OPTIONS_BY_CODE.get(selectedLanguages[0])?.bcp47 || 'hi-IN';
 
   recognition.lang = primaryLang;
   recognition.interimResults = false;

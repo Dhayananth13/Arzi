@@ -10,7 +10,7 @@ import {
   CaseState,
   ChatMessage,
   HealthStatus,
-  LANGUAGE_OPTIONS,
+  LANGUAGE_OPTIONS_BY_CODE,
   LanguageCode,
   LetterSelection,
 } from './types';
@@ -95,12 +95,38 @@ function parseWisprTranscript(data: Record<string, unknown>): string {
   return '';
 }
 
+const HEALTH_CACHE_TTL_MS = 30_000;
+let cachedHealth: { data: HealthStatus; fetchedAt: number } | null = null;
+let healthInFlight: Promise<HealthStatus> | null = null;
+
+function fetchHealthCached(): Promise<HealthStatus> {
+  if (cachedHealth && Date.now() - cachedHealth.fetchedAt < HEALTH_CACHE_TTL_MS) {
+    return Promise.resolve(cachedHealth.data);
+  }
+  if (!healthInFlight) {
+    healthInFlight = fetch('/api/health')
+      .then((res) => res.json())
+      .then((data: HealthStatus) => {
+        const normalized: HealthStatus = {
+          wispr: Boolean(data?.wispr),
+          gemini: Boolean(data?.gemini),
+        };
+        cachedHealth = { data: normalized, fetchedAt: Date.now() };
+        return normalized;
+      })
+      .catch(() => ({ wispr: false, gemini: false }))
+      .finally(() => {
+        healthInFlight = null;
+      });
+  }
+  return healthInFlight;
+}
+
 export default function App() {
-  const [health, setHealth] = useState<HealthStatus>({
-    wispr: false,
-    gemini: false,
-  });
-  const [healthLoaded, setHealthLoaded] = useState(false);
+  const [health, setHealth] = useState<HealthStatus>(
+    () => cachedHealth?.data || { wispr: false, gemini: false }
+  );
+  const [healthLoaded, setHealthLoaded] = useState(() => Boolean(cachedHealth));
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -116,6 +142,7 @@ export default function App() {
 
   const [isRecording, setIsRecording] = useState(false);
   const [isVoiceEditing, setIsVoiceEditing] = useState(false);
+  const [isRefiningEdit, setIsRefiningEdit] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isDemoRunning, setIsDemoRunning] = useState(false);
@@ -137,22 +164,11 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/health')
-      .then((res) => res.json())
-      .then((data: HealthStatus) => {
-        if (!active) return;
-        setHealth({
-          wispr: Boolean(data?.wispr),
-          gemini: Boolean(data?.gemini),
-        });
-      })
-      .catch(() => {
-        if (!active) return;
-        setHealth({ wispr: false, gemini: false });
-      })
-      .finally(() => {
-        if (active) setHealthLoaded(true);
-      });
+    fetchHealthCached().then((data) => {
+      if (!active) return;
+      setHealth(data);
+      setHealthLoaded(true);
+    });
     return () => {
       active = false;
     };
@@ -227,7 +243,12 @@ export default function App() {
     ): Record<string, unknown> => {
       const { firstName, lastName } = extractUserName(caseState?.fields || []);
       const last8 = history
-        .filter((m) => m.text.trim().length > 0)
+        .filter(
+          (m) =>
+            !m.isOptimistic &&
+            m.status !== 'error' &&
+            m.text.trim().length > 0
+        )
         .slice(-8)
         .map((m) => ({
           role: m.role,
@@ -303,8 +324,7 @@ export default function App() {
   const callGeminiTranscribe = useCallback(
     async (audioBase64: string): Promise<string> => {
       const langNames = selectedLanguages.map(
-        (code) =>
-          LANGUAGE_OPTIONS.find((l) => l.code === code)?.name || code
+        (code) => LANGUAGE_OPTIONS_BY_CODE.get(code)?.name || code
       );
       const res = await fetch('/api/gemini', {
         method: 'POST',
@@ -389,7 +409,8 @@ export default function App() {
     async (
       userMessage: ChatMessage,
       priorMessages: ChatMessage[],
-      currentCaseState: CaseState | null
+      currentCaseState: CaseState | null,
+      pendingAssistantId: string
     ) => {
       setStatusText('Drafting petition with Arzi…');
       const todayDate = new Date().toLocaleDateString('en-IN', {
@@ -398,7 +419,10 @@ export default function App() {
         year: 'numeric',
       });
 
-      const conversationPayload = [...priorMessages, userMessage].map((m) => ({
+      const conversationPayload = [
+        ...priorMessages.filter((m) => !m.isOptimistic && m.status !== 'error'),
+        userMessage,
+      ].map((m) => ({
         role: m.role,
         text: m.text,
       }));
@@ -466,9 +490,20 @@ export default function App() {
         role: 'assistant',
         text: replyText,
         language: replyLang,
+        status: 'sent',
       };
 
-      setMessages((prev) => [...prev, userMessage, assistantMsg]);
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id === userMessage.id) {
+            return { ...m, isOptimistic: false, status: 'sent' };
+          }
+          if (m.id === pendingAssistantId) {
+            return assistantMsg;
+          }
+          return m;
+        })
+      );
       setStatusText('Ready to listen');
       speakIfEnabled(replyText, replyLang);
     },
@@ -482,21 +517,48 @@ export default function App() {
   );
 
   const handleUserUtterance = useCallback(
-    async (spokenText: string) => {
+    async (spokenText: string, existingOptimisticUserId?: string) => {
       const cleanText = spokenText.trim();
       if (!cleanText) return;
 
       setKeyWarningText(null);
+      const userId = existingOptimisticUserId || createId('user');
+      const pendingAssistantId = createId('arzi-pending');
       const userMsg: ChatMessage = {
-        id: createId('user'),
+        id: userId,
         role: 'user',
         text: cleanText,
+        status: 'sending',
+      };
+      const optimisticAssistantMsg: ChatMessage = {
+        id: pendingAssistantId,
+        role: 'assistant',
+        text: 'Drafting your petition…',
+        isOptimistic: true,
+        status: 'sending',
       };
 
+      // Snapshot clean prior history before optimistic append
+      const priorMessages = messages.filter(
+        (m) => m.id !== userId && !m.isOptimistic && m.status !== 'error'
+      );
+
+      // Optimistically render user turn + drafting indicator immediately
+      setMessages((prev) => {
+        const withoutOld = prev.filter(
+          (m) => m.id !== userId && m.status !== 'error'
+        );
+        return [...withoutOld, userMsg, optimisticAssistantMsg];
+      });
       setIsBusy(true);
 
       try {
-        await runGeminiThink(userMsg, messages, caseState);
+        await runGeminiThink(
+          userMsg,
+          priorMessages,
+          caseState,
+          pendingAssistantId
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Something went wrong';
         if (msg.toLowerCase().includes('key not set')) {
@@ -505,22 +567,46 @@ export default function App() {
             role: 'assistant',
             text: 'Key not set — live AI replies need a Gemini key in .env or Settings. You can still try ▶ Demo.',
             language: 'en-IN',
+            status: 'sent',
           };
-          setMessages((prev) => [...prev, userMsg, replyMsg]);
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id === userId) return { ...m, isOptimistic: false, status: 'sent' };
+              if (m.id === pendingAssistantId) return replyMsg;
+              return m;
+            })
+          );
           setKeyWarningText(
             'Key not set — add a Gemini key in .env or Settings, or try ▶ Demo.'
           );
           setStatusText('Key not set');
         } else {
-          // Keep earlier messages intact and do not add a broken turn to history
+          // Roll back optimistic assistant bubble and flag user message for one-tap retry
+          setMessages((prev) =>
+            prev
+              .filter((m) => m.id !== pendingAssistantId)
+              .map((m) =>
+                m.id === userId
+                  ? { ...m, isOptimistic: false, status: 'error' }
+                  : m
+              )
+          );
           setKeyWarningText(msg);
-          setStatusText('Please try again');
+          setStatusText('Could not send — tap Retry on your message');
         }
       } finally {
         setIsBusy(false);
       }
     },
     [caseState, messages, runGeminiThink]
+  );
+
+  const handleRetryMessage = useCallback(
+    (msg: ChatMessage) => {
+      if (isBusy) return;
+      void handleUserUtterance(msg.text, msg.id);
+    },
+    [handleUserUtterance, isBusy]
   );
 
   const handleToggleMic = async () => {
@@ -533,6 +619,19 @@ export default function App() {
       setIsRecording(false);
       setIsBusy(true);
       setStatusText('Processing your voice…');
+
+      // Optimistic user bubble while speech is being transcribed
+      const pendingVoiceId = createId('user-voice');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: pendingVoiceId,
+          role: 'user',
+          text: 'Transcribing your voice…',
+          isOptimistic: true,
+          status: 'sending',
+        },
+      ]);
 
       try {
         let transcript = '';
@@ -549,11 +648,13 @@ export default function App() {
         }
 
         if (transcript) {
-          await handleUserUtterance(transcript);
+          await handleUserUtterance(transcript, pendingVoiceId);
         } else {
+          setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
           setStatusText('Did not catch anything. Tap mic to try again.');
         }
       } catch (err) {
+        setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
         const msg = err instanceof Error ? err.message : 'Voice input failed';
         if (msg.toLowerCase().includes('key not set')) {
           setKeyWarningText(
@@ -603,62 +704,102 @@ export default function App() {
   const applyVoiceEdit = useCallback(
     async (spokenFix: string, sel: LetterSelection) => {
       if (!caseState) return;
-      let replacement = spokenFix.trim();
+      const baseLetter = caseState.letter;
+      const initialReplacement = spokenFix.trim();
+      const noteId = createId('edit');
+      const historyEditId = createId('user-edit');
 
-      if (hasGemini) {
-        setStatusText('Formatting correction in letter tone…');
-        try {
-          const res = await fetch('/api/gemini', {
-            method: 'POST',
-            headers: buildAuthHeaders(),
-            body: JSON.stringify({
-              mode: 'voice_edit',
-              model: settings.geminiModel,
-              spokenFix,
-              beforeText: sel.beforeText,
-              selectedText: sel.selectedText,
-              afterText: sel.afterText,
-              letterLanguage: settings.letterLanguage,
-              docType: caseState.doc_type,
-              authority: caseState.authority,
-            }),
-          });
+      const buildLetterWith = (value: string) =>
+        baseLetter.slice(0, sel.start) + value + baseLetter.slice(sel.end);
 
-          const data = await res.json();
-          if (
-            res.ok &&
-            typeof data?.replacement_text === 'string' &&
-            data.replacement_text.trim()
-          ) {
-            replacement = data.replacement_text.trim();
-          }
-        } catch {
-          // Fall back to direct spokenFix if voice_edit refinement fails
-        }
+      // Optimistically splice spoken fix into the letter and chat log immediately
+      setCaseState((prev) =>
+        prev ? { ...prev, letter: buildLetterWith(initialReplacement) } : prev
+      );
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: noteId,
+          role: 'assistant',
+          text: `✏️ ${sel.selectedText} → ${initialReplacement}`,
+          isEditNote: true,
+          isOptimistic: hasGemini,
+        },
+        {
+          id: historyEditId,
+          role: 'user',
+          text: `Updated "${sel.selectedText}" in the letter to "${initialReplacement}".`,
+          isOptimistic: hasGemini,
+          status: hasGemini ? 'sending' : 'sent',
+        },
+      ]);
+
+      if (!hasGemini) {
+        setStatusText('Letter updated by voice');
+        return;
       }
 
-      const updatedLetter =
-        caseState.letter.slice(0, sel.start) +
-        replacement +
-        caseState.letter.slice(sel.end);
+      let finalReplacement = initialReplacement;
+      setIsRefiningEdit(true);
+      setStatusText('Polishing correction in letter tone…');
 
-      const editNoteText = `✏️ ${sel.selectedText} → ${replacement}`;
-      const noteMsg: ChatMessage = {
-        id: createId('edit'),
-        role: 'assistant',
-        text: editNoteText,
-        isEditNote: true,
-      };
-      const historyEditMsg: ChatMessage = {
-        id: createId('user-edit'),
-        role: 'user',
-        text: `Updated "${sel.selectedText}" in the letter to "${replacement}".`,
-      };
+      try {
+        const res = await fetch('/api/gemini', {
+          method: 'POST',
+          headers: buildAuthHeaders(),
+          body: JSON.stringify({
+            mode: 'voice_edit',
+            model: settings.geminiModel,
+            spokenFix,
+            beforeText: sel.beforeText,
+            selectedText: sel.selectedText,
+            afterText: sel.afterText,
+            letterLanguage: settings.letterLanguage,
+            docType: caseState.doc_type,
+            authority: caseState.authority,
+          }),
+        });
 
-      setCaseState((prev) =>
-        prev ? { ...prev, letter: updatedLetter } : prev
+        const data = await res.json();
+        if (
+          res.ok &&
+          typeof data?.replacement_text === 'string' &&
+          data.replacement_text.trim()
+        ) {
+          finalReplacement = data.replacement_text.trim();
+        }
+      } catch {
+        // Keep the optimistic spokenFix if voice_edit refinement fails
+      } finally {
+        setIsRefiningEdit(false);
+      }
+
+      if (finalReplacement !== initialReplacement) {
+        setCaseState((prev) =>
+          prev ? { ...prev, letter: buildLetterWith(finalReplacement) } : prev
+        );
+      }
+
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id === noteId) {
+            return {
+              ...m,
+              text: `✏️ ${sel.selectedText} → ${finalReplacement}`,
+              isOptimistic: false,
+            };
+          }
+          if (m.id === historyEditId) {
+            return {
+              ...m,
+              text: `Updated "${sel.selectedText}" in the letter to "${finalReplacement}".`,
+              isOptimistic: false,
+              status: 'sent',
+            };
+          }
+          return m;
+        })
       );
-      setMessages((prev) => [...prev, noteMsg, historyEditMsg]);
       setStatusText('Letter updated by voice');
     },
     [
@@ -912,6 +1053,7 @@ export default function App() {
               keyWarningText={keyWarningText}
               onToggleMic={handleToggleMic}
               onSendText={handleUserUtterance}
+              onRetryMessage={handleRetryMessage}
               onStopSpeaking={() => {
                 stopSpeaking();
                 setIsSpeaking(false);
@@ -929,6 +1071,7 @@ export default function App() {
               summarySpoken={caseState?.summary_spoken || ''}
               replyLanguage={caseState?.reply_language || 'hi-IN'}
               isVoiceEditing={isVoiceEditing}
+              isRefiningEdit={isRefiningEdit}
               isBusy={isBusy}
               onChangeLetter={(nextLetter) =>
                 setCaseState((prev) =>
