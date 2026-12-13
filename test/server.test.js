@@ -106,7 +106,7 @@ test('Server smoke tests with no keys (port 3901)', async (t) => {
     const res = await fetch('http://127.0.0.1:3901/api/health');
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { gemini: false, model: 'gemini-4-hydrogen' });
+    assert.deepEqual(body, { gemini: false, model: 'gemini-3.5-flash-lite' });
   });
 
   await t.test('POST /api/gemini ignores client x-gemini-key and returns 400 key not set when env unset', async () => {
@@ -201,7 +201,7 @@ test('Placeholder "your-" keys count as not set (port 3902)', async (t) => {
   assert.equal(healthRes.status, 200);
   assert.deepEqual(await healthRes.json(), {
     gemini: false,
-    model: 'gemini-4-hydrogen',
+    model: 'gemini-3.5-flash-lite',
   });
 
   const geminiRes = await fetch('http://127.0.0.1:3902/api/gemini', {

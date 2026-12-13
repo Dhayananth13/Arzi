@@ -3,17 +3,19 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
-const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+const FAST_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_GEMINI_MODEL = 'gemini-4-hydrogen';
 const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
 const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
-const HARDCODED_DEFAULT_MODEL = 'gemini-4-hydrogen';
+const HARDCODED_DEFAULT_MODEL = FAST_GEMINI_MODEL;
+const GEMINI_SERVER_TIMEOUT_MS = 22000;
 
 const LEGACY_INVALID_MODELS = new Set([
   'gemini-1.5-flash',
@@ -44,29 +46,97 @@ function normalizeModelName(requested) {
   return DEFAULT_GEMINI_MODEL;
 }
 
-function extractGeminiErrorMessage(err) {
+function extractGeminiErrorDetails(err) {
   const raw = err?.message || 'Gemini request failed';
+  let message = raw;
+  let code = err?.code || null;
+  let status = Number(err?.status || err?.statusCode || 0);
   try {
     const parsed = JSON.parse(raw);
-    if (parsed?.error?.message) return parsed.error.message;
+    if (parsed?.error?.message) message = parsed.error.message;
+    if (parsed?.error?.status) code = parsed.error.status;
+    if (!status && parsed?.error?.code) status = Number(parsed.error.code);
   } catch {
     // Plain string error message
   }
-  return raw;
+  if (!status || status < 400 || status > 599) {
+    status = code === 'GEMINI_TIMEOUT' ? 504 : 502;
+  }
+  return { status, code, message };
 }
 
-async function generateContentWithRetry(ai, params, fallbackModel = FALLBACK_GEMINI_MODEL) {
+function extractGeminiErrorMessage(err) {
+  return extractGeminiErrorDetails(err).message;
+}
+
+function withServerTimeout(promise, timeoutMs = GEMINI_SERVER_TIMEOUT_MS) {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`);
+      err.status = 504;
+      err.code = 'GEMINI_TIMEOUT';
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+function withFastModelConfig(params) {
+  const model = params.model || HARDCODED_DEFAULT_MODEL;
+  if (/^gemini-4-/i.test(model)) {
+    return {
+      ...params,
+      config: {
+        ...(params.config || {}),
+        thinkingConfig: {
+          thinkingLevel: ThinkingLevel.LOW,
+          ...(params.config?.thinkingConfig || {}),
+        },
+      },
+    };
+  }
+  return params;
+}
+
+async function generateContentWithRetry(ai, params, explicitFallbackModel) {
+  const primaryParams = withFastModelConfig(params);
+  const fallbackModel =
+    explicitFallbackModel ||
+    (primaryParams.model === FAST_GEMINI_MODEL
+      ? FALLBACK_GEMINI_MODEL
+      : FAST_GEMINI_MODEL);
+
   try {
-    return await ai.models.generateContent(params);
+    return await withServerTimeout(ai.models.generateContent(primaryParams));
   } catch (err) {
-    const status = Number(err?.status || 0);
-    const msg = String(err?.message || '');
-    const isTransient = status === 503 || status === 429 || msg.includes('UNAVAILABLE');
-    if (isTransient && fallbackModel && params.model !== fallbackModel) {
-      return await ai.models.generateContent({
+    const details = extractGeminiErrorDetails(err);
+    console.error('[api/gemini] primary call failed:', {
+      model: primaryParams.model,
+      status: details.status,
+      code: details.code,
+      message: details.message,
+    });
+
+    const isRetryable =
+      details.status === 503 ||
+      details.status === 429 ||
+      details.status === 404 ||
+      details.status === 504 ||
+      details.status >= 500 ||
+      details.message.includes('UNAVAILABLE');
+
+    if (isRetryable && fallbackModel && primaryParams.model !== fallbackModel) {
+      const fallbackParams = withFastModelConfig({
         ...params,
         model: fallbackModel,
       });
+      console.error('[api/gemini] retrying with fallback model:', {
+        fallbackModel,
+      });
+      return await withServerTimeout(ai.models.generateContent(fallbackParams));
     }
     throw err;
   }
@@ -566,10 +636,18 @@ Analyze the citizen's latest message, update the petition case state and draft l
     }
     return res.json(parsed);
   } catch (err) {
-    const cleanMessage = extractGeminiErrorMessage(err);
-    console.error('Gemini proxy error:', cleanMessage);
-    return res.status(err?.status || 500).json({
-      error: cleanMessage,
+    const details = extractGeminiErrorDetails(err);
+    console.error('[api/gemini] proxy error:', {
+      mode: body.mode || 'think',
+      model: modelName,
+      status: details.status,
+      code: details.code,
+      message: details.message,
+    });
+    return res.status(details.status).json({
+      error: details.message,
+      code: details.code || 'GEMINI_ERROR',
+      model: modelName,
     });
   }
 });

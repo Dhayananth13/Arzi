@@ -48,7 +48,7 @@ import {
   isOffTopicUtterance,
 } from './utils/caseEngine';
 
-const AI_THINK_TIMEOUT_MS = 8000;
+const AI_THINK_TIMEOUT_MS = 25000;
 import {
   DEMO_ARZI_FINAL_REPLY,
   DEMO_ARZI_QUESTION,
@@ -63,7 +63,7 @@ const SETTINGS_STORAGE_KEY = 'arzi_settings_v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   speechEngine: 'auto',
-  geminiModel: 'gemini-4-hydrogen',
+  geminiModel: 'gemini-3.5-flash-lite',
   letterLanguage: 'en',
   speakReplies: true,
 };
@@ -81,12 +81,18 @@ function loadSettings(): AppSettings {
       parsed.speechEngine === 'auto'
         ? parsed.speechEngine
         : 'auto';
+    const rawModel =
+      typeof parsed.geminiModel === 'string' ? parsed.geminiModel.trim() : '';
+    const migratedModel =
+      !rawModel ||
+      rawModel === 'gemini-4-hydrogen' ||
+      rawModel === 'gemini-3.1-flash-lite' ||
+      rawModel === 'gemini-2.5-flash'
+        ? DEFAULT_SETTINGS.geminiModel
+        : rawModel;
     const merged: AppSettings = {
       speechEngine: normalizedEngine,
-      geminiModel:
-        typeof parsed.geminiModel === 'string' && parsed.geminiModel.trim()
-          ? parsed.geminiModel.trim()
-          : DEFAULT_SETTINGS.geminiModel,
+      geminiModel: migratedModel,
       letterLanguage:
         parsed.letterLanguage === 'hi' ||
         parsed.letterLanguage === 'speaker' ||
@@ -412,7 +418,7 @@ export default function App() {
       preserveAuthority = false,
       activeLanguages: LanguageCode[] = selectedLanguages
     ) => {
-      setStatusText('Drafting petition with Arzi…');
+      setStatusText('Writing your letter…');
       const todayDate = formatIndianDate(new Date());
 
       const conversationPayload = [
@@ -625,7 +631,7 @@ export default function App() {
       const optimisticAssistantMsg: ChatMessage = {
         id: pendingAssistantId,
         role: 'assistant',
-        text: 'Drafting your petition…',
+        text: 'Writing your letter…',
         isOptimistic: true,
         status: 'sending',
       };
@@ -695,15 +701,10 @@ export default function App() {
       try {
         try {
           await tryThink();
-        } catch (firstErr) {
-          // If AI timed out at 8s, fall back to offline template immediately instead of waiting another 8s
-          if (firstErr instanceof Error && firstErr.message === 'think_timeout') {
-            throw firstErr;
-          }
-          // Speak localized retry prompt aloud and retry once automatically
-          const retryPrompt = speakRetryPrompt();
-          setStatusText(retryPrompt.text);
-          await waitMs(300);
+        } catch {
+          // Retry once automatically on failure (including timeout) before falling back to template
+          setStatusText('Retrying… Writing your letter…');
+          await waitMs(400);
           await tryThink();
         }
       } catch {

@@ -150,7 +150,7 @@ export function SettingsModal({
               onChange={(e) =>
                 setDraft({ ...draft, geminiModel: e.target.value })
               }
-              placeholder="gemini-4-hydrogen"
+              placeholder="gemini-3.5-flash-lite"
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-sm text-[#1d2a4d]"
             />
           </div>

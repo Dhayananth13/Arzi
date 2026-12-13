@@ -21,7 +21,7 @@ export function CaseCard({ caseState, dictionaryContext }: CaseCardProps) {
     ? 'Not generated yet'
     : caseState.letterSource === 'template'
       ? 'Offline template'
-      : 'AI (Gemini)';
+      : 'AI-generated';
 
   return (
     <div className="no-print">

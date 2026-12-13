@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Square, Send, Volume2, RotateCcw, FileText } from 'lucide-react';
+import { Mic, Square, Send, Volume2, RotateCcw, FileText, Loader2 } from 'lucide-react';
 import {
   ChatMessage,
   DocType,
@@ -234,8 +234,11 @@ export function ConversationPanel({
                 <div className="mb-1 flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-wider opacity-70">
                   <span>{isUser ? 'Citizen / आप' : 'Arzi / अर्ज़ी'}</span>
                   {isPending && !isFailed && (
-                    <span className="font-medium normal-case tracking-normal">
-                      {isUser ? 'Sending…' : 'Drafting…'}
+                    <span className="inline-flex items-center gap-1 font-medium normal-case tracking-normal">
+                      {!isUser && (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      )}
+                      <span>{isUser ? 'Sending…' : 'Writing…'}</span>
                     </span>
                   )}
                 </div>
@@ -319,9 +322,16 @@ export function ConversationPanel({
             </p>
             <p
               aria-live="polite"
-              className="mt-1 min-h-[20px] text-sm font-medium text-[#1d2a4d]/75"
+              data-testid="conversation-status"
+              className="mt-1 inline-flex min-h-[20px] items-center justify-center gap-1.5 text-sm font-medium text-[#1d2a4d]/75"
             >
-              {statusText}
+              {isBusy && (
+                <Loader2
+                  className="h-4 w-4 shrink-0 animate-spin text-[#b3261e]"
+                  aria-hidden="true"
+                />
+              )}
+              <span>{statusText}</span>
             </p>
           </div>
 
