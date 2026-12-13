@@ -22,6 +22,128 @@ export function isFilledFieldValue(value: string): boolean {
   return trimmed.length > 0 && !PLACEHOLDER_OR_EMPTY_REGEX.test(trimmed);
 }
 
+const MARATHI_MARKERS_REGEX =
+  /(आहे|आहेत|नाही|माझे|माझं|माझ्या|तुम्ही|तुमचे|अर्ज|तालुका|जिल्हा|पेन्शन|रेशन|जमिनी|पासून|मिळाले|सांगा|कृपया.*सांगा|ळ)/;
+
+const HINGLISH_MARKERS_REGEX =
+  /\b(mera|meri|mere|nahi|nahin|hain|hai|hoon|hu|bol\s+raha|bol\s+rahi|gaon|zila|jila|mahine|mahina|chutkula|namaste|namaskar|kripya|paani|bijli|sadak|zameen|jameen|khata|majduri|rashan|sarkari|arzi)\b/gi;
+
+const ENGLISH_WORDS_REGEX =
+  /\b(my|the|is|are|was|were|not|have|has|had|need|want|please|help|tell|write|joke|weather|poem|song|pension|ration|land|record|application|petition|complaint|stopped|missing|since|from|name|village|district|block|month|months|bank|police|hospital|school|scholarship|wage|wages|water|road|electricity|hello|hi|hey|sorry|no|yes|it|about|for|with|this|that)\b/gi;
+
+export function bcp47ToLanguageCode(tag?: string | null): LanguageCode | null {
+  if (!tag || typeof tag !== 'string') return null;
+  const prefix = tag.trim().toLowerCase().split(/[-_]/)[0];
+  if (
+    prefix === 'hi' ||
+    prefix === 'en' ||
+    prefix === 'ta' ||
+    prefix === 'bn' ||
+    prefix === 'te' ||
+    prefix === 'mr'
+  ) {
+    return prefix;
+  }
+  return null;
+}
+
+/**
+ * Detects the spoken/typed language when it differs from the currently selected button.
+ * Returns null when the input is ambiguous (e.g. a short ID like "BH-GPL-48213").
+ */
+export function detectLanguageFromText(text: string): LanguageCode | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  if (/[\u0B80-\u0BFF]/.test(trimmed)) return 'ta';
+  if (/[\u0980-\u09FF]/.test(trimmed)) return 'bn';
+  if (/[\u0C00-\u0C7F]/.test(trimmed)) return 'te';
+  if (/[\u0900-\u097F]/.test(trimmed)) {
+    return MARATHI_MARKERS_REGEX.test(trimmed) ? 'mr' : 'hi';
+  }
+
+  // Latin script: check Romanized Hindi vs English
+  const hinglishMatches = trimmed.match(HINGLISH_MARKERS_REGEX) || [];
+  if (hinglishMatches.length >= 2) return 'hi';
+
+  const englishMatches = trimmed.match(ENGLISH_WORDS_REGEX) || [];
+  if (englishMatches.length >= 2) return 'en';
+  if (
+    englishMatches.length === 1 &&
+    /^(hello|hi|hey|joke|weather|help|thanks|thank\s+you)$/i.test(
+      trimmed.replace(/[.!?]+$/, '')
+    )
+  ) {
+    return 'en';
+  }
+
+  return null;
+}
+
+const CIVIC_INTENT_REGEX =
+  /pension|पेंशन|ration|राशन|land|जमीन|ज़मीन|khasra|khata|patta|mutation|\brti\b|right\s+to\s+information|सूचना|mgnrega|nrega|मनरेगा|wage|मजदूरी|pm[\s-]*kisan|पीएम\s*किसान|police|पुलिस|\bfir\b|theft|fraud|consumer|refund|bank|बैंक|passbook|atm|upi|scholarship|छात्रवृत्ति|hospital|अस्पताल|doctor|ayushman|water|पानी|handpump|road|सड़क|electricity|बिजली|drain|नाली|certificate|प्रमाण|grievance|complaint|petition|application|arzi|अर्ज़ी|शिकायत|ओய்வூதியம்|ரேஷன்|நிலம்|பட்டா|পেনশন|রেশন|জমি|పెన్షన్|రేషన్|భూమి|पेन्शन|रेशन|जमिनी|अर्ज/i;
+
+const EXPLICIT_OFF_TOPIC_REGEX =
+  /\b(joke|jokes|funny|laugh|chutkula|riddle|poem|poetry|story|song|sing|music|weather|temperature|forecast|cricket|football|score|movie|film|recipe|cook|chai\s+recipe|math|calculate|code|python|javascript|horoscope|astrology|trivia|quiz|game|play\s+a\s+game|who\s+are\s+you|how\s+are\s+you|good\s+morning|good\s+night)\b|चुटकुला|जोक|मौसम|कविता|गाना|कहानी|क्रिकेट|फिल्म|रेसिपी|நகைச்சுவை|வானிலை|কৌতুক|আবহাওয়া|జోక్|వాతావరణం|विनोद|हवामान/i;
+
+const PURE_GREETING_OR_NOISE_REGEX =
+  /^(\.{1,}|…+|\[?silence\]?|\(?silence\)?|hi+|hello+|hey+|namaste|namaskar|नमस्ते|नमस्कार|வணக்கம்|নমস্কার|నమస్కారం|test|testing|ok|okay|hmm+|uh+|um+)$/i;
+
+/**
+ * Identifies silence, empty noise, or non-civic requests (like "tell me a joke")
+ * while avoiding false positives when the user is answering a follow-up field.
+ */
+export function isOffTopicUtterance(
+  text: string,
+  hasActiveCase: boolean
+): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (CIVIC_INTENT_REGEX.test(trimmed)) return false;
+
+  const cleaned = trimmed.replace(/[.,!?।]+$/g, '').trim();
+  if (!cleaned) return true;
+
+  if (EXPLICIT_OFF_TOPIC_REGEX.test(cleaned)) {
+    return true;
+  }
+
+  if (!hasActiveCase && PURE_GREETING_OR_NOISE_REGEX.test(cleaned)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function getOffTopicReply(
+  lang: LanguageCode,
+  isSilence = false
+): { text: string; lang: string } {
+  const bcp47 = LANGUAGE_OPTIONS_BY_CODE.get(lang)?.bcp47 || 'hi-IN';
+
+  if (isSilence) {
+    const silenceMessages: Record<LanguageCode, string> = {
+      hi: 'मुझे आपकी आवाज़ सुनाई नहीं दी। मैं पेंशन, राशन कार्ड, ज़मीन या आरटीआई जैसी सरकारी अर्ज़ियाँ लिखने में मदद करता हूँ। बताइए, आपकी क्या समस्या है?',
+      en: "I didn't hear anything clearly. I help write formal petitions for issues like pension, ration card, land records, or RTI. What problem would you like help with?",
+      ta: 'எனக்கு எதுவும் தெளிவாகக் கேட்கவில்லை. ஓய்வூதியம், ரேஷன் கார்டு, நில ஆவணங்கள் அல்லது ஆர்டிஐ போன்ற அரசு மனுக்களை எழுத நான் உதவுகிறேன். உங்கள் பிரச்சனை என்ன?',
+      bn: 'আমি কিছু শুনতে পাইনি। আমি পেনশন, রেশন কার্ড, জমির নথি বা আরটিআই-এর মতো সরকারি আবেদন লিখতে সাহায্য করি। বলুন, আপনার সমস্যা কী?',
+      te: 'నాకు ఏమీ స్పష్టంగా వినిపించలేదు. నేను పెన్షన్, రేషన్ కార్డు, భూమి రికార్డులు లేదా ఆర్టీఐ వంటి ప్రభుత్వ అర్జీలు రాయడంలో సహాయం చేస్తాను. మీ సమస్య ఏమిటి?',
+      mr: 'मला तुमचा आवाज ऐकू आला नाही. मी पेन्शन, रेशन कार्ड, जमिनीचे उतारे किंवा आरटीआय यांसारखे सरकारी अर्ज लिहायला मदत करतो. सांगा, तुमची समस्या काय आहे?',
+    };
+    return { text: silenceMessages[lang] || silenceMessages.en, lang: bcp47 };
+  }
+
+  const offTopicMessages: Record<LanguageCode, string> = {
+    hi: 'मैं केवल सरकारी अर्ज़ियाँ लिखने में मदद करता हूँ — जैसे पेंशन, राशन कार्ड, ज़मीन, मनरेगा या आरटीआई। बताइए, आपकी क्या समस्या है जिसके लिए अर्ज़ी लिखनी है?',
+    en: 'I help write formal government petitions for issues like pension, ration card, land records, or RTI. What civic problem can I help you write an application for?',
+    ta: 'ஓய்வூதியம், ரேஷன் கார்டு, நில ஆவணங்கள் அல்லது ஆர்டிஐ போன்ற அரசு மனுக்களை எழுத மட்டுமே நான் உதவுகிறேன். எந்தப் பிரச்சனைக்கு மனு எழுத வேண்டும்?',
+    bn: 'আমি পেনশন, রেশন কার্ড, জমির নথি বা আরটিআই-এর মতো সরকারি আবেদন লিখতে সাহায্য করি। আপনার কোন সমস্যার জন্য আবেদন লিখব?',
+    te: 'నేను పెన్షన్, రేషన్ కార్డు, భూమి రికార్డులు లేదా ఆర్టీఐ వంటి ప్రభుత్వ అర్జీలు రాయడంలో సహాయం చేస్తాను. మీ ఏ సమస్య కోసం అర్జీ రాయాలి?',
+    mr: 'मी पेन्शन, रेशन कार्ड, जमिनीचे कागदपत्र किंवा आरटीआय यांसारखे सरकारी अर्ज लिहायला मदत करतो. तुम्हाला कोणत्या समस्येसाठी अर्ज लिहायचा आहे?',
+  };
+  return { text: offTopicMessages[lang] || offTopicMessages.en, lang: bcp47 };
+}
+
 const MONTH_NAME_REGEX =
   /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|जनवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)\b/i;
 
@@ -560,11 +682,23 @@ export function buildValidatedCaseTurn(params: {
     }
   }
 
+  const docLabel = DOC_TYPE_LABELS[docType];
+  const nameVal = mergedFields.find((f) => /^(applicant\s*)?(full\s*)?(name|citizen|petitioner|नाम)$/i.test(f.label.trim()))?.value;
+  const issueVal = mergedFields.find((f) => /issue|problem|information|details/i.test(f.label.trim()))?.value;
+
+  const fallbackSummaryByLang: Record<LanguageCode, string> = {
+    hi: `${nameVal ? `${nameVal} जी, ` : ''}यह ${docLabel} अर्ज़ी ${authority} के नाम लिखी गई है${issueVal ? `। इसमें ${issueVal} के समाधान का अनुरोध किया गया है` : ''}।`,
+    en: `${nameVal ? `For ${nameVal}: ` : ''}This ${docLabel} is addressed to ${authority}${issueVal ? ` regarding ${issueVal}` : ''}.`,
+    ta: `${nameVal ? `${nameVal} அவர்களுக்காக: ` : ''}இந்த ${docLabel} மனு ${authority} அவர்களுக்கு எழுதப்பட்டுள்ளது.`,
+    bn: `${nameVal ? `${nameVal}-এর জন্য: ` : ''}এই ${docLabel} আবেদনটি ${authority}-এর উদ্দেশ্যে লেখা হয়েছে।`,
+    te: `${nameVal ? `${nameVal} గారి కోసం: ` : ''}ఈ ${docLabel} అర్జీ ${authority} గారికి రాయబడింది.`,
+    mr: `${nameVal ? `${nameVal} यांच्यासाठी: ` : ''}हा ${docLabel} अर्ज ${authority} यांना लिहिला आहे.`,
+  };
+
   const summarySpoken =
     (!forceTemplate && aiResult?.summary_spoken?.trim()) ||
-    (primaryLang === 'hi'
-      ? `यह अर्ज़ी ${authority} के नाम लिखी गई है।`
-      : `This application is addressed to ${authority}.`);
+    fallbackSummaryByLang[primaryLang] ||
+    fallbackSummaryByLang.en;
 
   return {
     replyText,

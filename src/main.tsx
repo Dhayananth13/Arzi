@@ -16,9 +16,15 @@ if (
   typeof window !== 'undefined' &&
   'serviceWorker' in navigator
 ) {
+  if ('caches' in window) {
+    caches.delete('arzi-shell-v1').catch(() => undefined);
+  }
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Ignore SW registration errors in restricted/embedded contexts
-    });
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => undefined))
+      .catch(() => {
+        // Ignore SW registration errors in restricted/embedded contexts
+      });
   });
 }

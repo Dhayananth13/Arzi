@@ -222,7 +222,8 @@ CRITICAL RULES:
 7. RTI rule: If doc_type is rti_application, address the Public Information Officer (PIO), explicitly cite Section 6(1) of the RTI Act 2005, list numbered information questions, include a "[Rs. 10 IPO / Court Fee Stamp]" fee placeholder, and note the BPL (Below Poverty Line) fee exemption under Section 7(5). If the citizen asks for an RTI follow-up or appeal after 30 days with no reply, draft a First Appeal under Section 19(1) of the RTI Act 2005 addressed to the First Appellate Authority (FAA), citing the original RTI date, PIO, lapse of the 30-day statutory period under Section 7(1), and requesting free-of-cost supply of information under Section 7(6).
 8. Follow-up grievance rule: If the citizen asks for a 30-day follow-up or reminder on a previously submitted non-RTI grievance with no reply, address the reminder/escalation letter to the next higher supervising officer (for example District Magistrate / Collector above DSWO/BDO/SDM, Superintendent of Police above SHO, Regional Manager above Bank Branch Manager), clearly citing the original application date, original authority, and reference/scheme IDs, and requesting urgent intervention.
 9. Keep fields concise and deduplicated (e.g., Name, Village, Block, District, Pension ID, Last Paid, Problem). Set ready=true ONLY when all essential required fields for that petition type are filled (even if [Mobile number] or [Signature / Thumb impression] placeholders remain).
-10. summary_spoken must be a warm 2–4 sentence spoken summary of who the letter is addressed to and what it asks for, in the user's language, ready for text-to-speech.`;
+10. summary_spoken must be a warm 2–4 sentence spoken summary of who the letter is addressed to and what it asks for, in the user's language, ready for text-to-speech.
+11. Off-topic rule: If the citizen says something that is NOT a civic or government problem (for example asking for a joke, weather, poem, trivia, or general chat), politely reply in their spoken language that Arzi helps write formal petitions for issues like pension, ration card, land records, or RTI, and ask what problem they need help with. Do not invent a petition — leave letter empty and ready=false.`;
 
   if (SYSTEM_INSTRUCTION_CACHE.size >= MAX_PROMPT_CACHE_SIZE) {
     const oldestKey = SYSTEM_INSTRUCTION_CACHE.keys().next().value;
@@ -447,7 +448,7 @@ app.post('/api/gemini', async (req, res) => {
                 },
               },
               {
-                text: `Transcribe this citizen's spoken audio accurately in its original spoken language/script (expected languages: ${langList}). Clean up obvious hesitation fillers only if repeated, preserve self-corrections cleanly, and keep all names, villages, blocks, districts, and IDs verbatim.${hintsClause} Return ONLY the plain transcript text with no quotes or extra explanation.`,
+                text: `Transcribe this citizen's spoken audio accurately in the ACTUAL language and native script they spoke (even if it differs from the selected language ${langList} — for example Tamil in Tamil script, Bengali in Bengali script, Telugu in Telugu script, Marathi or Hindi in Devanagari, or English in Latin script). If the audio is silent or contains no speech, return an empty string. Clean up obvious hesitation fillers only if repeated, preserve self-corrections cleanly, and keep all names, villages, blocks, districts, and IDs verbatim.${hintsClause} Return ONLY the plain transcript text with no quotes or extra explanation.`,
               },
             ],
           },

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arzi-shell-v1';
+const CACHE_NAME = 'arzi-shell-v2';
 
 const APP_SHELL_URLS = [
   '/',
@@ -41,7 +41,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/sw.js') return;
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/sw.js' ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/')
+  ) {
+    return;
+  }
 
   // Navigation requests: serve cached app shell immediately if present, refresh in background
   if (request.mode === 'navigate') {
@@ -63,7 +71,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static app shell assets (JS, CSS, icons, manifest): cache-first with background refresh
+  // Static app shell assets (built JS, CSS, icons, manifest): stale-while-revalidate
   const isStaticShellAsset =
     /\.(js|css|svg|png|webp|ico|woff2?|webmanifest)$/i.test(url.pathname);
   if (!isStaticShellAsset) return;
@@ -71,16 +79,16 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(request);
-      if (cached) return cached;
-      try {
-        const response = await fetch(request);
-        if (response && response.ok && response.type === 'basic') {
-          cache.put(request, response.clone());
-        }
-        return response;
-      } catch {
-        return new Response('', { status: 504 });
-      }
+      const networkPromise = fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            cache.put(request, response.clone());
+          }
+          return response;
+        })
+        .catch(() => cached || new Response('', { status: 504 }));
+
+      return cached || networkPromise;
     })
   );
 });

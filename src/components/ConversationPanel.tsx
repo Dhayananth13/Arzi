@@ -23,6 +23,8 @@ interface ConversationPanelProps {
   onRetryMessage?: (msg: ChatMessage) => void;
   onUseTemplateFallback?: (docType?: DocType) => void;
   onStopSpeaking: () => void;
+  focusTypingSignal?: number;
+  resetSignal?: number;
 }
 
 export function ConversationPanel({
@@ -40,9 +42,12 @@ export function ConversationPanel({
   onRetryMessage,
   onUseTemplateFallback,
   onStopSpeaking,
+  focusTypingSignal = 0,
+  resetSignal = 0,
 }: ConversationPanelProps) {
   const [typedInput, setTypedInput] = useState('');
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const [highlightTypingBox, setHighlightTypingBox] = useState(false);
+  const threadRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastFocusedReplyIdRef = useRef<string | null>(null);
   const selectedLanguageSet = useMemo(
@@ -56,7 +61,9 @@ export function ConversationPanel({
   );
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const el = threadRef.current;
+    if (!el || visibleMessages.length === 0) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [visibleMessages, isBusy]);
 
   // Auto-grow Flow-ready textarea
@@ -84,6 +91,26 @@ export function ConversationPanel({
       }
     }
   }, [visibleMessages, isRecording, isBusy]);
+
+  // Automatically switch focus to typing box when microphone is denied or unavailable
+  useEffect(() => {
+    if (focusTypingSignal === 0) return;
+    setHighlightTypingBox(true);
+    const el = textareaRef.current;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    }
+    const timer = window.setTimeout(() => setHighlightTypingBox(false), 2500);
+    return () => window.clearTimeout(timer);
+  }, [focusTypingSignal]);
+
+  // Clear unsent typed input when user clicks "Start new petition"
+  useEffect(() => {
+    if (resetSignal === 0) return;
+    setTypedInput('');
+    setHighlightTypingBox(false);
+  }, [resetSignal]);
 
   const submitMessage = () => {
     const trimmed = typedInput.trim();
@@ -154,7 +181,10 @@ export function ConversationPanel({
       </div>
 
       {/* Chat Thread */}
-      <div className="flex min-h-[160px] max-h-[260px] flex-1 flex-col gap-3.5 overflow-y-auto p-4 sm:min-h-[240px] sm:max-h-[420px] sm:p-5">
+      <div
+        ref={threadRef}
+        className="flex min-h-[160px] max-h-[260px] flex-1 flex-col gap-3.5 overflow-y-auto p-4 sm:min-h-[240px] sm:max-h-[420px] sm:p-5"
+      >
         {visibleMessages.length === 0 ? (
           <div className="my-auto rounded-2xl border-2 border-dashed border-[#1d2a4d]/15 bg-[#f6f1e7]/60 p-5 text-center sm:p-6">
             <p className="text-lg font-bold text-[#1d2a4d]">
@@ -250,7 +280,6 @@ export function ConversationPanel({
             );
           })
         )}
-        <div ref={scrollEndRef} />
       </div>
 
       {/* Big Red Mic Button & Status */}
@@ -349,7 +378,11 @@ export function ConversationPanel({
                 onKeyDown={handleTextareaKeyDown}
                 disabled={isBusy || isRecording}
                 placeholder="Hold your Wispr Flow shortcut and speak, or type here…"
-                className="min-h-[84px] max-h-[200px] flex-1 resize-none overflow-y-auto rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2.5 text-base leading-relaxed text-[#1d2a4d] placeholder:text-[#1d2a4d]/45 focus:border-[#1d2a4d] focus:outline-none"
+                className={`min-h-[84px] min-w-0 max-h-[200px] flex-1 resize-none overflow-y-auto rounded-xl border-2 bg-white px-3.5 py-2.5 text-base leading-relaxed text-[#1d2a4d] placeholder:text-[#1d2a4d]/45 focus:border-[#1d2a4d] focus:outline-none transition-shadow ${
+                  highlightTypingBox
+                    ? 'border-[#b3261e] ring-4 ring-[#b3261e]/25'
+                    : 'border-[#1d2a4d]/25'
+                }`}
               />
               <button
                 type="submit"

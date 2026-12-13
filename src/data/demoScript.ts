@@ -1,4 +1,5 @@
 import { CaseState, DemoSegment } from '../types';
+import { formatIndianDate } from '../utils/applications';
 
 export const DEMO_RAW_SEGMENTS: DemoSegment[] = [
   { text: 'नमस्ते जी, ' },
@@ -20,20 +21,23 @@ export const DEMO_USER_ANSWER =
 export const DEMO_ARZI_FINAL_REPLY =
   'धन्यवाद रामप्रसाद जी। मैंने जिला समाज कल्याण अधिकारी, गोपालगंज के नाम आपकी औपचारिक अर्ज़ी तैयार कर दी है। अब आप इसे सुन सकते हैं, डाउनलोड कर सकते हैं या WhatsApp पर भेज सकते हैं।';
 
-export const DEMO_CASE_PARTIAL: CaseState = {
-  doc_type: 'pension_complaint',
-  authority: 'District Social Welfare Officer, Gopalganj',
-  fields: [
-    { label: 'Name', value: 'Ramprasad Yadav' },
-    { label: 'Village', value: 'Lachhwar' },
-    { label: 'Block', value: 'Thawe' },
-    { label: 'District', value: 'Gopalganj' },
-    { label: 'State', value: 'Bihar' },
-    { label: 'Issue', value: 'Old-age pension stopped for 4 months; bank & block office deflecting' },
-  ],
-  missing: ['Pension ID', 'Last payment month'],
-  ready: false,
-  letter: `To,
+export function getDemoCasePartial(
+  todayDate: string = formatIndianDate(new Date())
+): CaseState {
+  return {
+    doc_type: 'pension_complaint',
+    authority: 'District Social Welfare Officer, Gopalganj',
+    fields: [
+      { label: 'Name', value: 'Ramprasad Yadav' },
+      { label: 'Village', value: 'Lachhwar' },
+      { label: 'Block', value: 'Thawe' },
+      { label: 'District', value: 'Gopalganj' },
+      { label: 'State', value: 'Bihar' },
+      { label: 'Issue', value: 'Old-age pension stopped for 4 months; bank & block office deflecting' },
+    ],
+    missing: ['Pension ID', 'Last payment month'],
+    ready: false,
+    letter: `To,
 The District Social Welfare Officer,
 District Social Welfare Office,
 Gopalganj, Bihar
@@ -56,7 +60,7 @@ Enclosures:
 2. Copy of Bank Passbook (relevant pages)
 
 Place: Lachhwar, Thawe, Gopalganj
-Date: 29 November 2026
+Date: ${todayDate}
 
 Yours faithfully,
 
@@ -65,30 +69,34 @@ Village Lachhwar, Block Thawe,
 District Gopalganj, Bihar
 Mobile: [Mobile number]
 [Signature / Thumb impression]`,
-  summary_spoken:
-    'यह अर्ज़ी जिला समाज कल्याण अधिकारी, गोपालगंज को लिखी जा रही है। इसमें चार महीने से रुकी बुढ़ापा पेंशन शुरू करने का अनुरोध है।',
-  reply_language: 'hi-IN',
-  letterSource: 'template',
-  officeReason:
-    'Old-age, widow, and disability social security pensions are verified and released by the District Social Welfare Officer.',
-};
+    summary_spoken:
+      'यह अर्ज़ी जिला समाज कल्याण अधिकारी, गोपालगंज को लिखी जा रही है। इसमें चार महीने से रुकी बुढ़ापा पेंशन शुरू करने का अनुरोध है।',
+    reply_language: 'hi-IN',
+    letterSource: 'template',
+    officeReason:
+      'Old-age, widow, and disability social security pensions are verified and released by the District Social Welfare Officer.',
+  };
+}
 
-export const DEMO_CASE_READY: CaseState = {
-  doc_type: 'pension_complaint',
-  authority: 'District Social Welfare Officer, Gopalganj',
-  fields: [
-    { label: 'Name', value: 'Ramprasad Yadav' },
-    { label: 'Village', value: 'Lachhwar' },
-    { label: 'Block', value: 'Thawe' },
-    { label: 'District', value: 'Gopalganj' },
-    { label: 'State', value: 'Bihar' },
-    { label: 'Pension ID', value: 'BH-GPL-48213' },
-    { label: 'Last Paid', value: 'July 2026' },
-    { label: 'Issue', value: 'Old-age pension withheld for 4 months' },
-  ],
-  missing: [],
-  ready: true,
-  letter: `To,
+export function getDemoCaseReady(
+  todayDate: string = formatIndianDate(new Date())
+): CaseState {
+  return {
+    doc_type: 'pension_complaint',
+    authority: 'District Social Welfare Officer, Gopalganj',
+    fields: [
+      { label: 'Name', value: 'Ramprasad Yadav' },
+      { label: 'Village', value: 'Lachhwar' },
+      { label: 'Block', value: 'Thawe' },
+      { label: 'District', value: 'Gopalganj' },
+      { label: 'State', value: 'Bihar' },
+      { label: 'Pension ID', value: 'BH-GPL-48213' },
+      { label: 'Last Paid', value: 'July 2026' },
+      { label: 'Issue', value: 'Old-age pension withheld for 4 months' },
+    ],
+    missing: [],
+    ready: true,
+    letter: `To,
 The District Social Welfare Officer,
 District Social Welfare Office,
 Gopalganj, Bihar
@@ -111,7 +119,7 @@ Enclosures:
 2. Copy of Bank Passbook showing last credit in July 2026
 
 Place: Lachhwar, Thawe, Gopalganj
-Date: 29 November 2026
+Date: ${todayDate}
 
 Yours faithfully,
 
@@ -120,10 +128,14 @@ Village Lachhwar, Block Thawe,
 District Gopalganj, Bihar
 Mobile: [Mobile number]
 [Signature / Thumb impression]`,
-  summary_spoken:
-    'रामप्रसाद यादव जी, आपकी अर्ज़ी जिला समाज कल्याण अधिकारी, गोपालगंज के नाम तैयार है। इसमें पेंशन आईडी बीएच-जीपीएल-48213 की जुलाई 2026 के बाद से रुकी हुई चार महीने की बुढ़ापा पेंशन तुरंत जारी करने की मांग की गई है।',
-  reply_language: 'hi-IN',
-  letterSource: 'template',
-  officeReason:
-    'Old-age, widow, and disability social security pensions are verified and released by the District Social Welfare Officer.',
-};
+    summary_spoken:
+      'रामप्रसाद यादव जी, आपकी अर्ज़ी जिला समाज कल्याण अधिकारी, गोपालगंज के नाम तैयार है। इसमें पेंशन आईडी बीएच-जीपीएल-48213 की जुलाई 2026 के बाद से रुकी हुई चार महीने की बुढ़ापा पेंशन तुरंत जारी करने की मांग की गई है।',
+    reply_language: 'hi-IN',
+    letterSource: 'template',
+    officeReason:
+      'Old-age, widow, and disability social security pensions are verified and released by the District Social Welfare Officer.',
+  };
+}
+
+export const DEMO_CASE_PARTIAL: CaseState = getDemoCasePartial();
+export const DEMO_CASE_READY: CaseState = getDemoCaseReady();

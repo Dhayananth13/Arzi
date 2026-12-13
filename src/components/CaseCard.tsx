@@ -37,7 +37,7 @@ export function CaseCard({ caseState, dictionaryContext }: CaseCardProps) {
             <h2 className="font-heading mt-1 text-xl font-bold text-[#1d2a4d] sm:text-2xl">
               {docLabel}
             </h2>
-            <p className="mt-1 text-base font-semibold text-[#1d2a4d]/85">
+            <p className="mt-1 break-words text-base font-semibold text-[#1d2a4d]/85">
               To:{' '}
               <span className="underline decoration-[#1d2a4d]/30 underline-offset-4">
                 {caseState?.authority || 'Waiting for problem details…'}
@@ -64,12 +64,12 @@ export function CaseCard({ caseState, dictionaryContext }: CaseCardProps) {
             {caseState.fields.map((field, idx) => (
               <div
                 key={`${field.label}-${idx}`}
-                className="rounded-xl bg-[#f6f1e7]/80 px-3.5 py-2.5"
+                className="min-w-0 rounded-xl bg-[#f6f1e7]/80 px-3.5 py-2.5"
               >
                 <dt className="text-xs font-bold uppercase tracking-wide text-[#1d2a4d]/65">
                   {field.label}
                 </dt>
-                <dd className="mt-0.5 text-sm font-semibold text-[#1d2a4d]">
+                <dd className="mt-0.5 break-words text-sm font-semibold text-[#1d2a4d]">
                   {field.value}
                 </dd>
               </div>

@@ -48,15 +48,15 @@ export function Header({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-2.5">
             {canInstallPwa && onInstallPwa && (
               <button
                 type="button"
                 data-testid="install-pwa-btn"
                 onClick={onInstallPwa}
-                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#F54D34] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#dc3f28] whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#F54D34] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#dc3f28] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Install Arzi</span>
               </button>
             )}
@@ -64,9 +64,9 @@ export function Header({
             <button
               type="button"
               onClick={onRunDemo}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#b3261e] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#961f18] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#b3261e] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#961f18] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
-              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <Play className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
               <span>{isDemoRunning ? 'Replay Demo' : 'Demo'}</span>
             </button>
 
@@ -74,9 +74,9 @@ export function Header({
               type="button"
               data-testid="my-applications-btn"
               onClick={onOpenApplications}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-4 py-2.5 text-sm font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
-              <FolderOpen className="h-4 w-4" aria-hidden="true" />
+              <FolderOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>My applications</span>
               {applicationsCount > 0 && (
                 <span className="inline-flex min-w-[22px] items-center justify-center rounded-full bg-[#1d2a4d] px-1.5 py-0.5 text-xs font-bold text-white">
@@ -87,19 +87,20 @@ export function Header({
 
             <button
               type="button"
+              data-testid="start-new-petition-btn"
               onClick={onNewArzi}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-4 py-2.5 text-sm font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>New arzi</span>
+              <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Start new petition</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-4 py-2.5 text-sm font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-xs font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] sm:min-h-[48px] sm:px-4 sm:py-2.5 sm:text-sm whitespace-nowrap"
             >
-              <Settings className="h-4 w-4" aria-hidden="true" />
+              <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Settings</span>
             </button>
           </div>

@@ -49,7 +49,7 @@ function renderLetterWithPlaceholders(
         type="button"
         onClick={() => onClickPlaceholder(start, end, token)}
         title="Tap to select this placeholder and fill it by voice"
-        className="mx-0.5 inline rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-[#b3261e] underline decoration-dashed decoration-[#b3261e]/60 underline-offset-2 hover:bg-amber-200 focus:outline-none focus:ring-2 focus:ring-[#b3261e]"
+        className="mx-0.5 inline break-words rounded bg-amber-100 px-1.5 py-0.5 text-left font-semibold text-[#b3261e] underline decoration-dashed decoration-[#b3261e]/60 underline-offset-2 hover:bg-amber-200 focus:outline-none focus:ring-2 focus:ring-[#b3261e]"
       >
         {token}
       </button>
@@ -234,7 +234,7 @@ export function LetterCard({
   return (
     <section
       aria-label="Formal application letter"
-      className={`print-only-container rounded-2xl border-2 bg-[#fffdf8] p-4 shadow-md sm:p-6 ${
+      className={`print-only-container min-w-0 rounded-2xl border-2 bg-[#fffdf8] p-4 shadow-md sm:p-6 ${
         hasLetter
           ? 'border-[#1d2a4d]/20'
           : 'border-dashed border-[#1d2a4d]/20'

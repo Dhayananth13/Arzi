@@ -40,17 +40,23 @@ import {
   detectDocTypeFromText,
   getRetrySpokenMessage,
 } from './utils/templates';
-import { buildValidatedCaseTurn } from './utils/caseEngine';
+import {
+  bcp47ToLanguageCode,
+  buildValidatedCaseTurn,
+  detectLanguageFromText,
+  getOffTopicReply,
+  isOffTopicUtterance,
+} from './utils/caseEngine';
 
 const AI_THINK_TIMEOUT_MS = 8000;
 import {
   DEMO_ARZI_FINAL_REPLY,
   DEMO_ARZI_QUESTION,
-  DEMO_CASE_PARTIAL,
-  DEMO_CASE_READY,
   DEMO_CLEAN_TURN_1,
   DEMO_RAW_SEGMENTS,
   DEMO_USER_ANSWER,
+  getDemoCasePartial,
+  getDemoCaseReady,
 } from './data/demoScript';
 
 const SETTINGS_STORAGE_KEY = 'arzi_settings_v1';
@@ -161,7 +167,6 @@ export default function App() {
 
   const [selectedLanguages, setSelectedLanguages] = useState<LanguageCode[]>([
     'hi',
-    'en',
   ]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [caseState, setCaseState] = useState<CaseState | null>(null);
@@ -175,6 +180,8 @@ export default function App() {
   const [statusText, setStatusText] = useState('Ready to listen');
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [showTemplateFallback, setShowTemplateFallback] = useState(false);
+  const [focusTypingSignal, setFocusTypingSignal] = useState(0);
+  const [resetSignal, setResetSignal] = useState(0);
   const lastUserStatementRef = useRef<string>('');
 
   const recordingRef = useRef<ActiveRecording | null>(null);
@@ -187,9 +194,17 @@ export default function App() {
   const letterEditTimerRef = useRef<number | null>(null);
   const lastCommittedLetterRef = useRef<string>('');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const conversationPanelRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToWorkspace = () => {
     workspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const scrollToConversation = () => {
+    conversationPanelRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
   };
 
   useEffect(() => {
@@ -309,16 +324,80 @@ export default function App() {
     [dictionaryContext, selectedLanguages, settings.geminiModel]
   );
 
+  const switchToTypingFallback = useCallback((message: string) => {
+    setFallbackNotice(message);
+    setShowTemplateFallback(false);
+    setStatusText('Switched to typing box — type your problem below');
+    setFocusTypingSignal((n) => n + 1);
+  }, []);
+
+  const respondPoliteOffTopic = useCallback(
+    (
+      langCode: LanguageCode,
+      isSilence: boolean,
+      userText?: string,
+      existingUserId?: string
+    ) => {
+      const reply = getOffTopicReply(langCode, isSilence);
+      const replyId = createId('arzi-guide');
+      setFallbackNotice(null);
+      setShowTemplateFallback(false);
+      setMessages((prev) => {
+        const cleaned = existingUserId
+          ? prev.filter((m) => m.id !== existingUserId)
+          : prev;
+        const next: ChatMessage[] = [...cleaned];
+        if (userText) {
+          next.push({
+            id: existingUserId || createId('user'),
+            role: 'user',
+            text: userText,
+            status: 'sent',
+          });
+        }
+        next.push({
+          id: replyId,
+          role: 'assistant',
+          text: reply.text,
+          language: reply.lang,
+          status: 'sent',
+        });
+        return next;
+      });
+      setStatusText('Ready to listen');
+      setIsSpeaking(true);
+      speakWithGemini({
+        text: reply.text,
+        lang: reply.lang,
+        cacheKey: `guide:${isSilence ? 'silence' : 'offtopic'}:${reply.lang}`,
+        useGemini: hasGemini,
+        onEnd: () => setIsSpeaking(false),
+      });
+    },
+    [hasGemini]
+  );
+
   const transcribeRecordedAudio = useCallback(
     async (audioBase64: string): Promise<string> => {
       setStatusText('Transcribing speech with Gemini…');
       try {
         return await callGeminiTranscribe(audioBase64);
-      } catch {
+      } catch (err) {
+        // Silence / empty audio should trigger polite redirection immediately without retrying
+        if (err instanceof Error && err.message === 'transcribe_empty') {
+          return '';
+        }
         const retryPrompt = speakRetryPrompt();
         setStatusText(retryPrompt.text);
         await waitMs(300);
-        return await callGeminiTranscribe(audioBase64);
+        try {
+          return await callGeminiTranscribe(audioBase64);
+        } catch (retryErr) {
+          if (retryErr instanceof Error && retryErr.message === 'transcribe_empty') {
+            return '';
+          }
+          throw retryErr;
+        }
       }
     },
     [callGeminiTranscribe, speakRetryPrompt]
@@ -330,14 +409,11 @@ export default function App() {
       priorMessages: ChatMessage[],
       currentCaseState: CaseState | null,
       pendingAssistantId: string,
-      preserveAuthority = false
+      preserveAuthority = false,
+      activeLanguages: LanguageCode[] = selectedLanguages
     ) => {
       setStatusText('Drafting petition with Arzi…');
-      const todayDate = new Date().toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'long',
-        year: 'numeric',
-      });
+      const todayDate = formatIndianDate(new Date());
 
       const conversationPayload = [
         ...priorMessages.filter((m) => !m.isOptimistic && m.status !== 'error'),
@@ -363,7 +439,7 @@ export default function App() {
             mode: 'think',
             model: settings.geminiModel,
             letterLanguage: settings.letterLanguage,
-            selectedLanguages,
+            selectedLanguages: activeLanguages,
             todayDate,
             currentCase: currentCaseState,
             messages: conversationPayload,
@@ -393,20 +469,64 @@ export default function App() {
         throw new Error('think_incomplete');
       }
 
+      const aiLangCode = bcp47ToLanguageCode(
+        typeof data.reply_language === 'string' ? data.reply_language : null
+      );
+      const effectiveLanguages: LanguageCode[] = aiLangCode
+        ? [aiLangCode]
+        : activeLanguages;
+      if (aiLangCode && aiLangCode !== activeLanguages[0]) {
+        setSelectedLanguages([aiLangCode]);
+      }
+
+      const aiLetter = typeof data.letter === 'string' ? data.letter.trim() : '';
+      const aiFields = Array.isArray(data.fields)
+        ? (data.fields as CaseState['fields'])
+        : [];
+
+      // If Gemini politely redirected an off-topic message (no active case, no fields, no letter), keep its reply without creating a bogus case
+      if (!currentCaseState && !aiLetter && aiFields.length === 0) {
+        const replyLang =
+          typeof data.reply_language === 'string' && data.reply_language.trim()
+            ? data.reply_language.trim()
+            : LANGUAGE_OPTIONS_BY_CODE.get(effectiveLanguages[0])?.bcp47 || 'hi-IN';
+        const assistantMsg: ChatMessage = {
+          id: createId('arzi-guide'),
+          role: 'assistant',
+          text: data.reply_to_user.trim(),
+          language: replyLang,
+          status: 'sent',
+        };
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id === userMessage.id) {
+              return { ...m, isOptimistic: false, status: 'sent' };
+            }
+            if (m.id === pendingAssistantId) {
+              return assistantMsg;
+            }
+            return m;
+          })
+        );
+        setFallbackNotice(null);
+        setShowTemplateFallback(false);
+        setStatusText('Ready to listen');
+        speakIfEnabled(assistantMsg.text, replyLang, assistantMsg.id);
+        return;
+      }
+
       const normalized = buildValidatedCaseTurn({
         latestUserUtterance: userMessage.text,
         priorCase: currentCaseState,
-        selectedLanguages,
+        selectedLanguages: effectiveLanguages,
         todayDate,
         preserveAuthority,
         aiResult: {
           doc_type: data.doc_type as DocType | undefined,
           authority:
             typeof data.authority === 'string' ? data.authority : undefined,
-          fields: Array.isArray(data.fields)
-            ? (data.fields as CaseState['fields'])
-            : undefined,
-          letter: typeof data.letter === 'string' ? data.letter : undefined,
+          fields: aiFields,
+          letter: aiLetter,
           reply_to_user: data.reply_to_user,
           reply_language:
             typeof data.reply_language === 'string'
@@ -463,7 +583,31 @@ export default function App() {
   const handleUserUtterance = useCallback(
     async (spokenText: string, existingOptimisticUserId?: string) => {
       const cleanText = spokenText.trim();
-      if (!cleanText) return;
+      if (!cleanText) {
+        respondPoliteOffTopic(selectedLanguages[0] || 'hi', true, undefined, existingOptimisticUserId);
+        return;
+      }
+
+      // Detect spoken/typed language and switch the selected language button automatically if different
+      const detectedLang = detectLanguageFromText(cleanText);
+      const activeLanguages: LanguageCode[] =
+        detectedLang && detectedLang !== selectedLanguages[0]
+          ? [detectedLang]
+          : selectedLanguages;
+      if (detectedLang && detectedLang !== selectedLanguages[0]) {
+        setSelectedLanguages([detectedLang]);
+      }
+
+      // Politely redirect non-civic requests (e.g. "tell me a joke") or silence aloud
+      if (isOffTopicUtterance(cleanText, Boolean(caseState))) {
+        respondPoliteOffTopic(
+          activeLanguages[0] || 'hi',
+          false,
+          cleanText,
+          existingOptimisticUserId
+        );
+        return;
+      }
 
       lastUserStatementRef.current = cleanText;
       setFallbackNotice(null);
@@ -496,7 +640,7 @@ export default function App() {
         const offlineTurn = buildValidatedCaseTurn({
           latestUserUtterance: cleanText,
           priorCase: caseState,
-          selectedLanguages,
+          selectedLanguages: activeLanguages,
           todayDate,
           aiResult: null,
           forceTemplate: true,
@@ -539,7 +683,14 @@ export default function App() {
       setIsBusy(true);
 
       const tryThink = () =>
-        runGeminiThink(userMsg, priorMessages, caseState, pendingAssistantId);
+        runGeminiThink(
+          userMsg,
+          priorMessages,
+          caseState,
+          pendingAssistantId,
+          false,
+          activeLanguages
+        );
 
       try {
         try {
@@ -560,7 +711,7 @@ export default function App() {
         const offlineTurn = buildValidatedCaseTurn({
           latestUserUtterance: cleanText,
           priorCase: caseState,
-          selectedLanguages,
+          selectedLanguages: activeLanguages,
           todayDate,
           aiResult: null,
           forceTemplate: true,
@@ -570,7 +721,7 @@ export default function App() {
         lastCommittedLetterRef.current = offlineTurn.caseState.letter;
         setCaseState(offlineTurn.caseState);
 
-        const retryPrompt = getRetrySpokenMessage(selectedLanguages);
+        const retryPrompt = getRetrySpokenMessage(activeLanguages);
         const fallbackReplyId = createId('arzi-offline');
         // Keep user turn retryable + show friendly alert, while delivering the working offline template letter & next question
         setMessages((prev) =>
@@ -608,6 +759,7 @@ export default function App() {
       clearLetterEditTimer,
       hasGemini,
       messages,
+      respondPoliteOffTopic,
       runGeminiThink,
       selectedLanguages,
       speakIfEnabled,
@@ -710,21 +862,35 @@ export default function App() {
           transcript = await transcribeRecordedAudio(wavBase64);
         }
 
-        if (transcript) {
+        if (transcript && transcript.trim()) {
           await handleUserUtterance(transcript, pendingVoiceId);
         } else {
-          setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
-          const retryPrompt = speakRetryPrompt();
+          respondPoliteOffTopic(
+            selectedLanguages[0] || 'hi',
+            true,
+            undefined,
+            pendingVoiceId
+          );
+        }
+      } catch (err) {
+        setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
+        const msg = err instanceof Error ? err.message : '';
+        if (/not-allowed|service-not-allowed|denied|permission/i.test(msg)) {
+          switchToTypingFallback(
+            'Microphone permission was denied. Switched to the typing box below — you can type your problem instead.'
+          );
+        } else if (/audio-capture|notfound|unavailable|getusermedia|secure context/i.test(msg)) {
+          switchToTypingFallback(
+            'Microphone is unavailable on this device. Switched to the typing box below — you can type your problem instead.'
+          );
+        } else if (/no speech|no-speech|transcribe_empty/i.test(msg)) {
+          respondPoliteOffTopic(selectedLanguages[0] || 'hi', true);
+        } else {
+          const retryPrompt = getRetrySpokenMessage(selectedLanguages);
           setFallbackNotice(retryPrompt.text);
           setShowTemplateFallback(true);
           setStatusText(retryPrompt.text);
         }
-      } catch {
-        setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
-        const retryPrompt = getRetrySpokenMessage(selectedLanguages);
-        setFallbackNotice(retryPrompt.text);
-        setShowTemplateFallback(true);
-        setStatusText(retryPrompt.text);
       } finally {
         setIsBusy(false);
       }
@@ -737,10 +903,9 @@ export default function App() {
       isBrowserSpeechRecognitionSupported();
 
     if (!useBrowserEngine && !hasGemini) {
-      const retryPrompt = speakRetryPrompt();
-      setFallbackNotice(retryPrompt.text);
-      setShowTemplateFallback(true);
-      setStatusText(retryPrompt.text);
+      switchToTypingFallback(
+        'Voice recording is unavailable in this browser right now. Switched to the typing box below — you can type your problem instead.'
+      );
       return;
     }
 
@@ -752,11 +917,17 @@ export default function App() {
       }
       setIsRecording(true);
       setStatusText('Listening… speak naturally in your language');
-    } catch {
-      const retryPrompt = speakRetryPrompt();
-      setFallbackNotice(retryPrompt.text);
-      setShowTemplateFallback(true);
-      setStatusText('Microphone unavailable');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/denied|notallowed|permission/i.test(msg)) {
+        switchToTypingFallback(
+          'Microphone permission was denied. Switched to the typing box below — you can type your problem instead.'
+        );
+      } else {
+        switchToTypingFallback(
+          'Microphone is unavailable on this device. Switched to the typing box below — you can type your problem instead.'
+        );
+      }
     }
   };
 
@@ -955,10 +1126,9 @@ export default function App() {
       isBrowserSpeechRecognitionSupported();
 
     if (!useBrowserEngine && !hasGemini) {
-      const retryPrompt = speakRetryPrompt();
-      setFallbackNotice(retryPrompt.text);
-      setShowTemplateFallback(false);
-      setStatusText(retryPrompt.text);
+      switchToTypingFallback(
+        'Microphone is unavailable in this browser. You can edit the letter directly or type below.'
+      );
       return;
     }
 
@@ -971,23 +1141,23 @@ export default function App() {
       }
       setIsVoiceEditing(true);
       setStatusText(`Speak replacement for "${selection.selectedText}"…`);
-    } catch {
+    } catch (err) {
       pendingSelectionRef.current = null;
-      const retryPrompt = speakRetryPrompt();
-      setFallbackNotice(retryPrompt.text);
-      setShowTemplateFallback(false);
-      setStatusText('Microphone unavailable');
+      const msg = err instanceof Error ? err.message : '';
+      if (/denied|notallowed|permission/i.test(msg)) {
+        switchToTypingFallback(
+          'Microphone permission was denied. You can edit the letter directly or type below.'
+        );
+      } else {
+        switchToTypingFallback(
+          'Microphone is unavailable on this device. You can edit the letter directly or type below.'
+        );
+      }
     }
   };
 
   const handleToggleLanguage = (code: LanguageCode) => {
-    setSelectedLanguages((prev) => {
-      if (prev.includes(code)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((c) => c !== code);
-      }
-      return [...prev, code];
-    });
+    setSelectedLanguages([code]);
   };
 
   const handleNewArzi = () => {
@@ -1003,6 +1173,7 @@ export default function App() {
 
     setIsRecording(false);
     setIsVoiceEditing(false);
+    setIsRefiningEdit(false);
     setIsBusy(false);
     setIsSpeaking(false);
     setIsDemoRunning(false);
@@ -1011,6 +1182,7 @@ export default function App() {
     setCaseState(null);
     setFallbackNotice(null);
     setShowTemplateFallback(false);
+    setResetSignal((n) => n + 1);
     setStatusText('Ready to listen');
   };
 
@@ -1025,7 +1197,12 @@ export default function App() {
     setIsBusy(false);
     setIsDemoRunning(true);
     setHasDemoSession(true);
-    setSelectedLanguages(['hi', 'en']);
+    setSelectedLanguages(['hi']);
+    scrollToConversation();
+
+    const todayDate = formatIndianDate(new Date());
+    const demoPartial = getDemoCasePartial(todayDate);
+    const demoReady = getDemoCaseReady(todayDate);
 
     const turn1Id = createId('demo-u1');
     setMessages([
@@ -1037,8 +1214,8 @@ export default function App() {
         fadeFillers: false,
       },
     ]);
-    lastCommittedLetterRef.current = DEMO_CASE_PARTIAL.letter;
-    setCaseState(DEMO_CASE_PARTIAL);
+    lastCommittedLetterRef.current = demoPartial.letter;
+    setCaseState(demoPartial);
     setStatusText('Demo: Cleaning spoken fillers and identifying office…');
 
     const t1 = window.setTimeout(() => {
@@ -1085,8 +1262,8 @@ export default function App() {
 
     const t4 = window.setTimeout(() => {
       clearLetterEditTimer();
-      lastCommittedLetterRef.current = DEMO_CASE_READY.letter;
-      setCaseState(DEMO_CASE_READY);
+      lastCommittedLetterRef.current = demoReady.letter;
+      setCaseState(demoReady);
       setMessages((prev) => [
         ...prev,
         {
@@ -1112,7 +1289,7 @@ export default function App() {
     speakWithGemini({
       text: textToSpeak,
       lang,
-      cacheKey: `letter:${caseState.doc_type}:${caseState.authority}`,
+      cacheKey: `letter:${caseState.doc_type}:${caseState.authority}:${textToSpeak.length}:${textToSpeak.slice(0, 80)}`,
       useGemini: hasGemini,
       onEnd: () => setIsSpeaking(false),
     });
@@ -1335,17 +1512,17 @@ export default function App() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6">
         <HeroShowcase
           onStartSpeaking={scrollToWorkspace}
-          onRunDemo={() => {
-            scrollToWorkspace();
-            handleRunDemo();
-          }}
+          onRunDemo={handleRunDemo}
         />
 
         <div
           ref={workspaceRef}
           className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12"
         >
-          <div className="min-w-0 lg:col-span-5">
+          <div
+            ref={conversationPanelRef}
+            className="min-w-0 scroll-mt-24 lg:col-span-5"
+          >
             <ConversationPanel
               selectedLanguages={selectedLanguages}
               onToggleLanguage={handleToggleLanguage}
@@ -1364,6 +1541,8 @@ export default function App() {
                 stopSpeaking();
                 setIsSpeaking(false);
               }}
+              focusTypingSignal={focusTypingSignal}
+              resetSignal={resetSignal}
             />
           </div>
 
@@ -1391,10 +1570,7 @@ export default function App() {
 
         <StorySections
           onStartSpeaking={scrollToWorkspace}
-          onRunDemo={() => {
-            scrollToWorkspace();
-            handleRunDemo();
-          }}
+          onRunDemo={handleRunDemo}
         />
       </main>
 

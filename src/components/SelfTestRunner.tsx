@@ -896,8 +896,8 @@ export function SelfTestRunner() {
             'Demo did not populate case'
           );
 
-          const resetBtn = findButtonByText(sb.el, 'New arzi')!;
-          assert(Boolean(resetBtn), 'New arzi button not found');
+          const resetBtn = findButtonByText(sb.el, 'Start new petition')!;
+          assert(Boolean(resetBtn), 'Start new petition button not found');
           resetBtn.click();
 
           await waitFor(

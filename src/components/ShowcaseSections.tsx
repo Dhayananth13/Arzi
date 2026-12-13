@@ -246,8 +246,8 @@ export function HeroShowcase({
           </div>
         </div>
 
-        <div className="relative h-[240px] bg-[#F54D34] sm:h-[280px] lg:col-span-5 lg:h-auto lg:min-h-[320px]">
-          <div className="h-full w-full lg:absolute lg:inset-0">
+        <div className="relative h-[240px] overflow-hidden bg-[#F54D34] sm:h-[280px] lg:col-span-5 lg:h-auto lg:min-h-[320px]">
+          <div className="h-full w-full overflow-hidden lg:absolute lg:inset-0">
             {hasHeroVideo && !reducedMotion ? (
               <video
                 src={ASSETS.heroLoopVideo}
@@ -258,7 +258,7 @@ export function HeroShowcase({
                 playsInline
                 preload="metadata"
                 aria-label="Kamla speaking her civic problem into a smartphone"
-                className="h-full w-full object-cover object-top"
+                className="h-full w-full object-cover object-[center_18%] sm:object-[center_14%] lg:object-[center_18%]"
               />
             ) : (
               <AssetImage
@@ -266,7 +266,7 @@ export function HeroShowcase({
                 alt="Kamla, a 68-year-old villager from Bihar, speaking her petition into a smartphone"
                 lazy={false}
                 fallbackTitle="Kamla speaking into her phone"
-                className="h-full w-full object-cover object-top"
+                className="h-full w-full object-cover object-[center_18%] sm:object-[center_14%] lg:object-[center_18%]"
               />
             )}
           </div>
@@ -389,28 +389,28 @@ export function StorySections({
                 In India, citizens claim pensions, ration cards, land records, and RTI disclosures in writing. Millions can explain their issue clearly out loud, yet pay middlemen or give up because they cannot format an official letter.
               </p>
             </div>
-            <dl className="mt-5 grid grid-cols-3 gap-3 border-t border-[#1d2a4d]/10 pt-4 text-center">
-              <div className="rounded-xl bg-[#f6f1e7] p-2.5">
-                <dt className="text-[11px] font-bold uppercase text-[#1d2a4d]/70">
+            <dl className="mt-5 grid grid-cols-3 gap-2 border-t border-[#1d2a4d]/10 pt-4 text-center sm:gap-3">
+              <div className="min-w-0 rounded-xl bg-[#f6f1e7] p-2 sm:p-2.5">
+                <dt className="text-[11px] font-bold uppercase leading-tight text-[#1d2a4d]/70">
                   Non-literate adults
                 </dt>
-                <dd className="font-heading mt-0.5 text-lg font-bold tabular-nums text-[#1d2a4d]">
+                <dd className="font-heading mt-0.5 text-base font-bold tabular-nums text-[#1d2a4d] sm:text-lg">
                   ~18 Cr
                 </dd>
               </div>
-              <div className="rounded-xl bg-[#f6f1e7] p-2.5">
-                <dt className="text-[11px] font-bold uppercase text-[#1d2a4d]/70">
+              <div className="min-w-0 rounded-xl bg-[#f6f1e7] p-2 sm:p-2.5">
+                <dt className="text-[11px] font-bold uppercase leading-tight text-[#1d2a4d]/70">
                   Social pensioners
                 </dt>
-                <dd className="font-heading mt-0.5 text-lg font-bold tabular-nums text-[#1d2a4d]">
+                <dd className="font-heading mt-0.5 text-base font-bold tabular-nums text-[#1d2a4d] sm:text-lg">
                   ~9 Cr
                 </dd>
               </div>
-              <div className="rounded-xl bg-[#f6f1e7] p-2.5">
-                <dt className="text-[11px] font-bold uppercase text-[#1d2a4d]/70">
+              <div className="min-w-0 rounded-xl bg-[#f6f1e7] p-2 sm:p-2.5">
+                <dt className="text-[11px] font-bold uppercase leading-tight text-[#1d2a4d]/70">
                   CPGRAMS / yr
                 </dt>
-                <dd className="font-heading mt-0.5 text-lg font-bold tabular-nums text-[#1d2a4d]">
+                <dd className="font-heading mt-0.5 text-base font-bold tabular-nums text-[#1d2a4d] sm:text-lg">
                   27 Lakh
                 </dd>
               </div>
@@ -541,7 +541,7 @@ export function StorySections({
               Works live in any language. Try the scripted Hindi demo if you&apos;re offline.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 sm:shrink-0">
             <button
               type="button"
               onClick={onStartSpeaking}

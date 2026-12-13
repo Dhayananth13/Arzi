@@ -10,16 +10,29 @@ export const APPLICATIONS_STORAGE_KEY = 'arzi_applications_v1';
 export const FOLLOW_UP_THRESHOLD_DAYS = 30;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
 export function formatIndianDate(date: Date): string {
-  try {
-    return date.toLocaleDateString('en-IN', {
-      day: '2-digit',
-      month: 'long',
-      year: 'numeric',
-    });
-  } catch {
-    return date.toISOString().slice(0, 10);
+  const day = date.getDate();
+  const month = MONTH_NAMES[date.getMonth()];
+  const year = date.getFullYear();
+  if (Number.isFinite(day) && month && Number.isFinite(year)) {
+    return `${day} ${month} ${year}`;
   }
+  return date.toISOString().slice(0, 10);
 }
 
 function isValidDocType(value: unknown): value is DocType {
