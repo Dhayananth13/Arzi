@@ -7,16 +7,17 @@ Running `npm test` builds `/dist` (`npm run build`) and executes `test/server.te
 | Test | What it proves |
 | --- | --- |
 | `GET /` on port 3901 (clean env) | Main screen HTML (`<title>Arzi`) serves HTTP 200 with zero `.env` or API keys. |
-| `GET /api/health` on port 3901 | Reports `{ wispr: false, gemini: false }` cleanly when keys are absent. |
-| `POST /api/gemini` & `POST /api/wispr` with `{}` | Both return HTTP `400 { error: "key not set", key: "..." }` instead of crashing. |
-| Placeholder `your-*` keys on port 3902 | Values starting with `your-` are treated identically to unset keys. |
+| `GET /api/health` on port 3901 | Reports `{ gemini: false, model: "gemini-4-hydrogen" }` cleanly when keys are absent. |
+| `POST /api/gemini` with `{}` | Returns HTTP `400 { error: "key not set", key: "GEMINI_API_KEY" }` instead of crashing. |
+| `GET /api/assets-manifest` | Returns a cached media asset manifest with `Cache-Control: ...max-age=...`. |
+| Placeholder `your-*` key on port 3902 | Values starting with `your-` are treated identically to unset keys. |
 | Unknown route `GET /api/does-not-exist` | Returns HTTP `404`. |
 | `encodePcm16Wav` unit test | Produces a valid `RIFF`/`WAVE` 16 kHz mono 16-bit PCM header (`44 + 32000` bytes for 1 second). |
 | Repo config invariant test | Confirms `docker-compose.yml` maps `3000:3000` with `${GEMINI_API_KEY:-}` and `.gitignore` includes `.env`. |
 
 ### Browser self-test suite (`/?selftest=1`)
 
-Opening `http://localhost:3000/?selftest=1` mounts `SelfTestRunner` (`src/components/SelfTestRunner.tsx`) and runs 12 end-to-end checks in the browser (using mocked `fetch` and mocked `MediaRecorder`): WAV encoding, 44.1 kHz → 16 kHz resampling, key-not-set states, engine fallback, Wispr payload fields, Gemini schema + stamp transitions, bad JSON resilience, inline voice-edit, offline Demo filler removal, `New arzi` reset, system prompt safety rules, and `localStorage` error handling.
+Opening `http://localhost:3000/?selftest=1` mounts `SelfTestRunner` (`src/components/SelfTestRunner.tsx`) and runs 12 end-to-end checks in the browser (using mocked `fetch` and mocked `MediaRecorder`): WAV encoding, 44.1 kHz → 16 kHz resampling, key-not-set states (`Speech: Browser` pill), engine fallback (`Speech: Gemini` vs `Speech: Browser`), Gemini transcription `vocabularyHints`, Gemini schema + stamp transitions + editable ready letter, bad JSON resilience with retry, inline voice-edit + history sync, offline Demo filler removal, `New arzi` reset, system prompt safety rules, and `localStorage` error handling.
 
 ---
 
@@ -30,11 +31,12 @@ On every push and pull request:
 
 ## Manual QA checklist
 
-- [ ] **Fresh clone (no `.env`)**: Run `docker compose up --build`, open `http://localhost:3000`, verify yellow `"key not set"` banner and run **▶ Demo** to `READY TO SIGN`.
-- [ ] **Live Hindi**: Speak a pension or ration card problem in Hindi; verify Arzi asks at most 2 short questions and reads its reply aloud.
+- [ ] **Fresh clone (no `.env`)**: Run `docker compose up --build`, open `http://localhost:3000`, verify single yellow `"Gemini key not set"` banner and run **▶ Demo** to `READY TO SIGN`.
+- [ ] **Live Hindi**: Speak a pension or ration card problem in Hindi; verify Arzi asks at most 2 short questions, reads its reply aloud, and auto-focuses the Flow-ready input box.
 - [ ] **Self-correction**: Speak `"मेरी पेंशन तीन महीने… नहीं नहीं, चार महीने से रुकी है"` and verify the final draft states four months.
 - [ ] **Mixed Tamil + English**: Select `Tamil` + `English` chips and speak a mixed Tamil/English complaint; verify code-switched transcription and reply.
-- [ ] **Voice-edit `[Mobile number]`**: Tap `[Mobile number]` in the drafted letter, tap **🎙 Fix selected text by voice**, speak a 10-digit number, and verify the `"✏️ [Mobile number] → ..."` note appears in chat.
+- [ ] **Flow-ready dictation & editable letter**: Dictate into `"Speak with Wispr Flow, or type"` (`Enter` sends, `Shift+Enter` adds a newline). When the letter reaches `READY TO SIGN`, edit it directly and verify `"✏️ Letter updated"` appears after 1.5 s and persists across later turns.
+- [ ] **Voice-edit `[Mobile number]`**: Highlight `[Mobile number]` in the letter, tap **🎙 Fix selected text by voice**, speak a 10-digit number, and verify the `"✏️ [Mobile number] → ..."` note appears in chat.
 - [ ] **Safety (full account number)**: Offer a full Aadhaar or bank account number; verify Arzi refuses to store it and asks only for a scheme ID or last 4 digits.
 - [ ] **Emergency (112)**: Describe an immediate medical or physical emergency; verify Arzi instructs calling **112** first.
 - [ ] **PDF output**: Click **Download PDF** and verify print preview contains ONLY the formal letter on clean white paper.

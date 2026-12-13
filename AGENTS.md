@@ -13,9 +13,9 @@ Operating instructions for AI coding agents (Claude Code, Codex, Cursor, AI Stud
 ## 2. Hard rules
 
 1. **`docker compose up --build` must work with no `.env` file and no keys** on port `3000`, serving the main screen at `http://localhost:3000`.
-2. **Missing keys must never crash anything.** Missing or `your-*` keys return HTTP `400 { "error": "key not set", "key": "<NAME>" }`, the UI displays a `"key not set"` notice, and **▶ Demo** still runs end-to-end.
+2. **Missing keys must never crash anything.** Missing or `your-*` keys return HTTP `400 { "error": "key not set", "key": "GEMINI_API_KEY" }`, the UI displays a single friendly Gemini key notice, and **▶ Demo** still runs end-to-end.
 3. **Never commit real keys.** `.env.example` must only contain `your-*` placeholders. `.env` must remain in `.gitignore` and `.dockerignore`.
-4. **API keys never reach the browser.** Keep `GEMINI_API_KEY` and `WISPR_API_KEY` strictly inside `server.js`. Never introduce `VITE_*` secret keys, `process.env` reads in `src/`, or `define` blocks in `vite.config.ts`.
+4. **API keys never reach the browser.** Keep `GEMINI_API_KEY` strictly inside `server.js`. Never introduce `VITE_*` secret keys, `process.env` reads in `src/`, or `define` blocks in `vite.config.ts`.
 5. **Voice-first UX.** No workflow step may require typing or reading. Keep touch targets large (`min-h-[44px]` / `48px`+) and copy minimal.
 6. **Keep the demo honest.** `src/data/demoScript.ts` is scripted for offline showcase and must clearly show filler removal (`[उम्म]`, `[तीन महीने से… नहीं नहीं,]`) and reach `READY TO SIGN`.
 7. **Avoid new dependencies.** Only add npm packages when strictly required; keep `test/server.test.js` zero-dependency using `node:test` and `node:assert`.
@@ -26,20 +26,21 @@ Operating instructions for AI coding agents (Claude Code, Codex, Cursor, AI Stud
 
 | Area | File | Key symbols / responsibility |
 | --- | --- | --- |
-| Backend proxy & static server | `server.js` | `isKeySet`, `resolveKey`, `buildSystemInstruction`, `ARZI_THINK_SCHEMA`, `VOICE_EDIT_SCHEMA`, `GET /api/health`, `GET /api/system-prompt`, `POST /api/wispr`, `POST /api/gemini` |
-| App state & orchestration | `src/App.tsx` | `handleToggleMic`, `transcribeRecordedAudio`, `callWispr`, `callGeminiTranscribe`, `runGeminiThink`, `applyVoiceEdit`, `handleToggleVoiceEdit`, `handleRunDemo`, `handleNewArzi`, `buildWisprContext`, `loadSettings`, `saveSettings` |
+| Backend proxy & static server | `server.js` | `isKeySet`, `resolveKey`, `buildSystemInstruction`, `ARZI_THINK_SCHEMA`, `VOICE_EDIT_SCHEMA`, `GET /api/health` (`{ gemini, model }`), `GET /api/assets-manifest`, `GET /api/system-prompt`, `POST /api/gemini` (`transcribe`, `think`, `voice_edit`) |
+| App state & orchestration | `src/App.tsx` | `handleToggleMic`, `transcribeRecordedAudio`, `callGeminiTranscribe`, `runGeminiThink`, `applyVoiceEdit`, `handleManualLetterChange`, `handleToggleVoiceEdit`, `handleRunDemo`, `handleNewArzi`, `loadSettings`, `saveSettings`, `resetHealthCache` |
 | WAV encoder (shared JS) | `src/utils/wav.js` | `encodePcm16Wav` (16-bit mono PCM RIFF/WAVE; imported by both `audio.ts` and `test/server.test.js`) |
 | Audio capture & resampling | `src/utils/audio.ts` | `startMicRecording`, `blobTo16kMonoWavBase64` (`MediaRecorder` → `AudioContext.decodeAudioData` → `OfflineAudioContext` 16 kHz mono) |
-| Speech context, TTS & fallback | `src/utils/speech.ts` | `CORE_DICTIONARY_TERMS`, `buildDictionaryContext`, `extractUserName`, `speakText`, `stopSpeaking`, `isBrowserSpeechRecognitionSupported`, `runBrowserSpeechRecognition` |
+| Speech hints, TTS & fallback | `src/utils/speech.ts` | `CORE_DICTIONARY_TERMS`, `buildDictionaryContext`, `speakText`, `stopSpeaking`, `isBrowserSpeechRecognitionSupported`, `runBrowserSpeechRecognition` |
 | Offline demo script | `src/data/demoScript.ts` | `DEMO_RAW_SEGMENTS`, `DEMO_CLEAN_TURN_1`, `DEMO_ARZI_QUESTION`, `DEMO_USER_ANSWER`, `DEMO_ARZI_FINAL_REPLY`, `DEMO_CASE_PARTIAL`, `DEMO_CASE_READY` |
-| Shared TypeScript types | `src/types.ts` | `DocType`, `DOC_TYPE_LABELS`, `LANGUAGE_OPTIONS`, `CaseState`, `ChatMessage`, `AppSettings`, `HealthStatus`, `LetterSelection` |
-| UI components | `src/components/Header.tsx` | Title, tagline, engine pill, `▶ Demo` / `New arzi` / `Settings` buttons, missing-key banner |
-| | `src/components/ConversationPanel.tsx` | Multi-select language chips, chat bubbles, demo filler strike/fade, big red mic button, `type instead` input |
-| | `src/components/CaseCard.tsx` | Document type, `To:` authority, rotated `DRAFT` / `READY TO SIGN` stamp, fields, missing chips, `Wispr context` strip |
-| | `src/components/LetterCard.tsx` | Archival paper view, interactive `[placeholder]` highlights, `Edit text` mode, `🎙 Fix selected text by voice`, `🔊 Read it to me`, `Download PDF`, `Share on WhatsApp`, `Copy text` |
-| | `src/components/SettingsModal.tsx` | Speech engine, letter language, speak replies toggle, Gemini model, optional local test keys |
+| Shared TypeScript types | `src/types.ts` | `DocType`, `DOC_TYPE_LABELS`, `LANGUAGE_OPTIONS`, `LANGUAGE_OPTIONS_BY_CODE`, `CaseState`, `ChatMessage`, `AppSettings`, `HealthStatus`, `LetterSelection` |
+| UI components | `src/components/Header.tsx` | Title, tagline, `Speech: Gemini` / `Speech: Browser` pill, `▶ Demo` / `New arzi` / `Settings` buttons, single Gemini key notice |
+| | `src/components/ConversationPanel.tsx` | Multi-select language chips, chat bubbles, demo filler strike/fade, big red mic button, auto-growing Flow-ready textarea (`#flow-input`) with auto-focus after Arzi replies |
+| | `src/components/CaseCard.tsx` | Document type, `To:` authority, rotated `DRAFT` / `READY TO SIGN` stamp, fields, missing chips, `"Names Arzi will spell right"` strip |
+| | `src/components/LetterCard.tsx` | Editable ready letter (for typing or Flow dictation) & Paper view toggle, interactive `[placeholder]` highlights, `🎙 Fix selected text by voice`, `🔊 Read it to me`, `Download PDF`, `Share on WhatsApp`, `Copy text` |
+| | `src/components/ShowcaseSections.tsx` | Hero, How it works, Why voice & CSC impact, `"Built by voice with Wispr Flow."` two-column section |
+| | `src/components/SettingsModal.tsx` | Speech engine (`Auto`, `Gemini`, `Browser`), letter language, speak replies toggle, Gemini model, optional local Gemini test key |
 | | `src/components/SelfTestRunner.tsx` | Hidden 12-check diagnostic suite mounted only at `/?selftest=1` via `src/main.tsx` |
-| Automated tests | `test/server.test.js` | `node:test` smoke tests for clean env, `your-*` keys, 404s, WAV encoder, compose/gitignore checks |
+| Automated tests | `test/server.test.js` | `node:test` smoke tests for clean env, `your-*` keys, `/api/health`, `/api/assets-manifest`, 404s, WAV encoder, compose/gitignore checks |
 
 ---
 
@@ -69,22 +70,22 @@ npx @mermaid-js/mermaid-cli -i docs/diagrams/user-flow.mmd -o docs/diagrams/user
 
 ## 5. How the core loop works
 
-1. **Record**: `startMicRecording()` captures mic audio via `MediaRecorder` and passes the recorded `Blob` to `blobTo16kMonoWavBase64()`, which resamples to 16 kHz mono via `OfflineAudioContext` and encodes 16-bit PCM WAV with `encodePcm16Wav()`.
-2. **Transcribe**: `transcribeRecordedAudio()` calls `callWispr()` (`POST /api/wispr` → Wispr Flow), falling back to `callGeminiTranscribe()` (`POST /api/gemini` with `mode: "transcribe"`), or `runBrowserSpeechRecognition()` when configured.
-3. **Think**: `runGeminiThink()` sends conversation turns, current `CaseState`, `letterLanguage`, and `todayDate` to `POST /api/gemini`, which invokes Gemini with `responseMimeType: "application/json"` and `ARZI_THINK_SCHEMA`.
-4. **Render**: `CaseCard` updates authority, collected fields, missing chips, `Wispr context`, and `DRAFT` / `READY TO SIGN` stamp; `LetterCard` renders the formal petition with clickable `[placeholders]`.
+1. **Record (or dictate with Flow)**:
+   - Tapping the big red mic captures audio via `startMicRecording()` → `blobTo16kMonoWavBase64()` (`16 kHz` mono 16-bit PCM WAV via `encodePcm16Wav()`), or falls back to `runBrowserSpeechRecognition()` when Gemini is unavailable or Browser speech is selected.
+   - Helpers with Wispr Flow installed can also dictate directly into the auto-focusing `"Speak with Wispr Flow, or type"` textarea (`Enter` sends, `Shift+Enter` adds a newline).
+2. **Transcribe**: `transcribeRecordedAudio()` calls `callGeminiTranscribe()` (`POST /api/gemini`, `mode: "transcribe"`, model `gemini-3.5-transcribe`), passing `vocabularyHints` built from `"Names Arzi will spell right"` (`buildDictionaryContext`).
+3. **Think**: `runGeminiThink()` sends conversation turns, current `CaseState`, `letterLanguage`, and `todayDate` to `POST /api/gemini` (`mode: "think"`, default `gemini-4-hydrogen`), which invokes Gemini with `responseMimeType: "application/json"` and `ARZI_THINK_SCHEMA`.
+4. **Render & Edit**: `CaseCard` updates authority, collected fields, missing chips, `"Names Arzi will spell right"`, and `DRAFT` / `READY TO SIGN` stamp. When `ready` becomes `true`, `LetterCard` opens in editable mode so the letter can be edited directly by keyboard or Wispr Flow; manual edits are debounced (`1.5 s`), logged as `"✏️ Letter updated"`, and synced into conversation history via `handleManualLetterChange()`.
 5. **Speak**: `speakIfEnabled()` calls `speakText(reply_to_user, reply_language)` via `window.speechSynthesis`.
-6. **Voice-edit**: Selecting text (or tapping a `[placeholder]`) and tapping **🎙 Fix selected text by voice** triggers `handleToggleVoiceEdit()`, sending `context.textbox_contents = { before_text, selected_text, after_text }` to Wispr, optionally refining tone via `/api/gemini` (`mode: "voice_edit"`), splicing ONLY the selection, and logging `"✏️ old → new"` into chat history.
+6. **Voice-edit**: Highlighting text (or tapping a `[placeholder]` in Paper view) and tapping **🎙 Fix selected text by voice** triggers `handleToggleVoiceEdit()`, transcribing via Gemini (or browser speech), refining formal tone via `/api/gemini` (`mode: "voice_edit"`), splicing ONLY the selection, and logging `"✏️ old → new"` into chat history.
 
 ---
 
-## 6. Wispr Flow rules
+## 6. Speech & Wispr Flow rules
 
-- Endpoint in `server.js`: `https://platform-api.wisprflow.ai/api/v1/dash/api` with header `Authorization: Bearer ${wisprKey}`.
-- Audio format: always send **16 kHz mono 16-bit PCM WAV** base64.
-- Always send: `language` (selected chip codes), `context.app` (`{ name: "Arzi", type: "other" }`), `context.dictionary_context` (11 core civic terms + collected non-date short names/places/IDs), and `context.conversation` (last 8 `user`/`assistant` turns).
-- Conditionally send: `context.user_first_name` / `user_last_name` once name is known; `context.content_text` once a letter exists; `context.textbox_contents` (`before_text` ≤ 600 chars, `selected_text`, `after_text` ≤ 600 chars) during voice-edit.
-- Do not remove the `Wispr Flow → Gemini audio → Browser SpeechRecognition` fallback chain, and do not make Wispr look optional in the primary experience.
+- **No Wispr API integration**: Wispr Flow is a system-wide OS dictation tool, not a backend API. Never add `/api/wispr`, `WISPR_API_KEY`, or `x-wispr-key`.
+- **Arzi's built-in mic**: Always send **16 kHz mono 16-bit PCM WAV** base64 plus `vocabularyHints` (11 core civic terms + collected non-date short names/places/IDs) to `POST /api/gemini` (`mode: "transcribe"` → `gemini-3.5-transcribe`), with fallback to browser `SpeechRecognition`.
+- **Flow-ready fields**: Keep the `"Speak with Wispr Flow, or type"` textarea auto-growing and auto-focused after Arzi replies, and keep the finished letter directly editable with 1.5 s debounced history sync.
 
 ---
 
@@ -128,6 +129,7 @@ If `ARZI_THINK_SCHEMA` changes, update `src/types.ts`, `CaseCard.tsx`, `src/data
 ## 10. Don'ts
 
 - Do not add user logins, databases, or third-party analytics.
+- Do not add `/api/wispr` or `WISPR_API_KEY`.
 - Do not add heavy CSS/UI component frameworks for cosmetic styling.
 - Do not change port `3000`, the `docker-compose.yml` service shape, or the `400 { error: "key not set" }` contract.
 - Do not log incoming audio payloads, transcripts, or API keys on the server.

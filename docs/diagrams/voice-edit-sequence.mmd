@@ -1,13 +1,21 @@
 sequenceDiagram
-    actor U as Citizen
-    participant L as Letter
-    participant W as Wispr Flow
+    actor U as Citizen / Helper
+    participant L as LetterCard
+    participant S as server.js
     participant G as Gemini
-    U->>L: Selects "[Mobile number]"
-    U->>W: Speaks the number
-    Note over W: context.textbox_contents =<br/>before_text · selected_text · after_text
-    W-->>L: Text formatted for that spot
-    L->>G: Fit to the letter's language and tone
-    G-->>L: Replacement text
-    L->>L: Replace only the selection
-    L-->>U: ✏️ old → new
+    alt Fix selected text by voice
+        U->>L: Highlights "[Mobile number]" & speaks fix
+        L->>S: POST /api/gemini {mode: "transcribe", audio, vocabularyHints}
+        S->>G: gemini-3.5-transcribe
+        G-->>L: Spoken correction text
+        L->>S: POST /api/gemini {mode: "voice_edit", beforeText, selectedText, afterText, spokenFix}
+        S->>G: Fit to the letter's language and formal tone
+        G-->>L: Replacement text
+        L->>L: Replace only the selection
+        L-->>U: ✏️ old → new
+    else Direct edit or Wispr Flow dictation
+        U->>L: Edits ready letter directly (keyboard or Wispr Flow)
+        Note over L: Debounce 1.5 s
+        L->>L: Sync updated letter text into conversation history
+        L-->>U: ✏️ Letter updated
+    end

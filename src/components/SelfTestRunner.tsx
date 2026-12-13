@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react';
-import App from '../App';
+import App, { resetHealthCache } from '../App';
 import { blobTo16kMonoWavBase64, encodePcm16Wav } from '../utils/audio';
 
 interface CheckResult {
@@ -15,12 +15,12 @@ interface CheckResult {
 const INITIAL_CHECKS: CheckResult[] = [
   { id: 1, name: '1. WAV encoder (16 kHz mono 16-bit PCM)', status: 'PENDING', message: '' },
   { id: 2, name: '2. Resampling (44.1 kHz stereo → 16 kHz mono)', status: 'PENDING', message: '' },
-  { id: 3, name: '3. Key states (missing keys & Browser pill)', status: 'PENDING', message: '' },
-  { id: 4, name: '4. Engine fallback (Gemini vs Wispr Flow)', status: 'PENDING', message: '' },
-  { id: 5, name: '5. Wispr payload & context limits', status: 'PENDING', message: '' },
-  { id: 6, name: '6. Gemini schema, DRAFT → READY TO SIGN & buttons', status: 'PENDING', message: '' },
-  { id: 7, name: '7. Bad model output resilience', status: 'PENDING', message: '' },
-  { id: 8, name: '8. Voice-edit selection, Wispr textbox & history', status: 'PENDING', message: '' },
+  { id: 3, name: '3. Offline routing, template fallback, self-correction & Under the hood', status: 'PENDING', message: '' },
+  { id: 4, name: '4. Engine fallback (Speech: Gemini vs Speech: Browser)', status: 'PENDING', message: '' },
+  { id: 5, name: '5. Gemini transcription vocabulary hints', status: 'PENDING', message: '' },
+  { id: 6, name: '6. Strict field validation, DRAFT → READY TO SIGN & editable letter', status: 'PENDING', message: '' },
+  { id: 7, name: '7. Bad model output resilience, auto-retry & template fallback', status: 'PENDING', message: '' },
+  { id: 8, name: '8. Voice-edit selection & conversation history', status: 'PENDING', message: '' },
   { id: 9, name: '9. Demo mode offline & filler removal', status: 'PENDING', message: '' },
   { id: 10, name: '10. Reset ("New arzi") disables buttons & clears state', status: 'PENDING', message: '' },
   { id: 11, name: '11. Safety rules in system prompt', status: 'PENDING', message: '' },
@@ -94,11 +94,15 @@ function encodeStereo44100Wav(seconds = 1): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-function setReactInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(
-    window.HTMLInputElement.prototype,
-    'value'
-  )?.set;
+function setReactInputValue(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  value: string
+) {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? window.HTMLTextAreaElement.prototype
+      : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
   setter?.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -198,9 +202,11 @@ export function SelfTestRunner() {
     }> => {
       try {
         window.localStorage.removeItem('arzi_settings_v1');
+        window.localStorage.removeItem('arzi_applications_v1');
       } catch {
         // ignore
       }
+      resetHealthCache();
       const host = sandboxHostRef.current!;
       host.innerHTML = '';
       const container = document.createElement('div');
@@ -274,20 +280,14 @@ export function SelfTestRunner() {
         assert(view.getUint16(34, true) === 16, `Expected 16-bit, got ${view.getUint16(34, true)}`);
       });
 
-      // 3. Key states
+      // 3. Offline routing, template fallback, strict validation, self-correction & Under the hood
       await runCheck(3, async () => {
         window.fetch = async (input) => {
           const url = String(input);
           if (url.includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: false }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
-          }
-          if (url.includes('/api/gemini')) {
             return new Response(
-              JSON.stringify({ error: 'key not set', key: 'GEMINI_API_KEY' }),
-              { status: 400, headers: { 'Content-Type': 'application/json' } }
+              JSON.stringify({ gemini: false, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
             );
           }
           return new Response('{}', { status: 404 });
@@ -295,28 +295,85 @@ export function SelfTestRunner() {
 
         const sb = await mountSandbox();
         try {
-          await waitFor(
-            () => (sb.el.textContent || '').includes('Gemini key not set'),
-            3000,
-            'Yellow key not set banner did not appear'
-          );
           const pill = sb.el.querySelector('[data-testid="speech-engine-pill"]');
           assert(
-            Boolean(pill && (pill.textContent || '').includes('Browser')),
-            `Expected speech pill to show Browser, got "${pill?.textContent}"`
+            Boolean(pill && (pill.textContent || '').includes('Speech: Browser')),
+            `Expected speech pill to show Speech: Browser, got "${pill?.textContent}"`
+          );
+          assert(
+            !(sb.el.textContent || '').toLowerCase().includes('key not set'),
+            'Should not display a raw key-not-set banner on the page'
           );
 
-          const input = sb.el.querySelector('#type-instead-input') as HTMLInputElement;
-          assert(Boolean(input), 'Type instead input not found');
-          setReactInputValue(input, 'My pension stopped');
-          const form = input.closest('form')!;
-          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          // Under the hood should be collapsed by default
+          assert(
+            !sb.el.querySelector('[data-testid="under-the-hood-panel"]'),
+            'Under the hood panel must be collapsed by default'
+          );
+
+          const input = sb.el.querySelector('#flow-input') as HTMLTextAreaElement;
+          assert(Boolean(input), 'Flow-ready input not found');
+          const submit = (val: string) => {
+            setReactInputValue(input, val);
+            input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          };
+
+          submit('My pension stopped');
+          await waitFor(
+            () => Boolean(sb.el.querySelector('[data-testid="offline-template-badge"]')),
+            3000,
+            'Built from offline template label did not appear'
+          );
+          assert(
+            (sb.el.textContent || '').includes('District Social Welfare Officer'),
+            'Routing table should pick District Social Welfare Officer for pension'
+          );
+          assert(
+            !(sb.el.textContent || '').includes('READY TO SIGN'),
+            'READY TO SIGN must stay hidden while required fields are missing'
+          );
+
+          // Expand Under the hood and verify its diagnostic details
+          const hoodToggle = sb.el.querySelector(
+            '[data-testid="under-the-hood-toggle"]'
+          ) as HTMLButtonElement;
+          assert(Boolean(hoodToggle), 'Under the hood toggle button missing');
+          hoodToggle.click();
+          await waitFor(
+            () => Boolean(sb.el.querySelector('[data-testid="under-the-hood-panel"]')),
+            2000,
+            'Under the hood panel did not open'
+          );
+          const hoodText = sb.el.querySelector('[data-testid="under-the-hood-panel"]')?.textContent || '';
+          assert(hoodText.includes('pension_complaint'), 'Under the hood must show detected petition type');
+          assert(hoodText.includes('Offline template'), 'Under the hood must show Offline template source');
+
+          // Answer missing required fields one at a time
+          submit('Ramprasad Yadav');
+          await sleep(80);
+          submit('District Gopalganj');
+          await sleep(80);
+          submit('BH-GPL-48213');
+          await sleep(80);
+          submit('July 2026');
 
           await waitFor(
-            () => (sb.el.textContent || '').toLowerCase().includes('key not set') &&
-              (sb.el.textContent || '').includes('My pension stopped'),
+            () => (sb.el.textContent || '').includes('READY TO SIGN'),
             3000,
-            'Expected Key not set reply after sending typed message'
+            'Stamp did not flip to READY TO SIGN once all required fields were filled'
+          );
+
+          // Self-correction: "no, not July, it was June" updates in place without duplicating
+          submit('no, not July, it was June');
+          await waitFor(
+            () => (sb.el.textContent || '').includes('June 2026'),
+            3000,
+            'Self-correction did not update July 2026 to June 2026'
+          );
+          const editor = sb.el.querySelector('[data-testid="letter-editor"]') as HTMLTextAreaElement;
+          assert(
+            Boolean(editor && editor.value.includes('June 2026') && !editor.value.includes('July 2026')),
+            'Self-correction must replace July 2026 with June 2026 in the letter'
           );
         } finally {
           sb.unmount();
@@ -327,19 +384,19 @@ export function SelfTestRunner() {
       await runCheck(4, async () => {
         window.fetch = async (input) => {
           if (String(input).includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: true }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: true, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           return new Response('{}', { status: 200 });
         };
         const sb1 = await mountSandbox();
         try {
           await waitFor(
-            () => (sb1.el.querySelector('[data-testid="speech-engine-pill"]')?.textContent || '').includes('Gemini'),
+            () => (sb1.el.querySelector('[data-testid="speech-engine-pill"]')?.textContent || '').includes('Speech: Gemini'),
             3000,
-            'Expected Gemini engine when wispr=false, gemini=true'
+            'Expected Speech: Gemini when gemini=true'
           );
         } finally {
           sb1.unmount();
@@ -347,52 +404,50 @@ export function SelfTestRunner() {
 
         window.fetch = async (input) => {
           if (String(input).includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: true, gemini: true }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: false, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           return new Response('{}', { status: 200 });
         };
         const sb2 = await mountSandbox();
         try {
           await waitFor(
-            () => (sb2.el.querySelector('[data-testid="speech-engine-pill"]')?.textContent || '').includes('Wispr Flow'),
+            () => (sb2.el.querySelector('[data-testid="speech-engine-pill"]')?.textContent || '').includes('Speech: Browser'),
             3000,
-            'Expected Wispr Flow engine when wispr=true, gemini=true'
+            'Expected Speech: Browser when gemini=false'
           );
         } finally {
           sb2.unmount();
         }
       });
 
-      // 5. Wispr payload
+      // 5. Gemini transcription vocabulary hints
       await runCheck(5, async () => {
         const restoreMic = installFakeMic();
-        const capturedWisprBodies: Array<Record<string, unknown>> = [];
-        let turnCount = 0;
+        const capturedTranscribeBodies: Array<Record<string, unknown>> = [];
 
         window.fetch = async (input, init) => {
           const url = String(input);
           if (url.includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: true, gemini: true }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
-          }
-          if (url.includes('/api/wispr')) {
-            const parsed = JSON.parse(String(init?.body || '{}'));
-            capturedWisprBodies.push(parsed);
             return new Response(
-              JSON.stringify({ text: `Turn ${capturedWisprBodies.length} spoken text` }),
+              JSON.stringify({ gemini: true, model: 'gemini-4-hydrogen' }),
               { status: 200, headers: { 'Content-Type': 'application/json' } }
             );
           }
           if (url.includes('/api/gemini')) {
-            turnCount += 1;
+            const parsed = JSON.parse(String(init?.body || '{}'));
+            if (parsed.mode === 'transcribe') {
+              capturedTranscribeBodies.push(parsed);
+              return new Response(
+                JSON.stringify({ text: 'Mera pension ID BH-GPL-48213 hai' }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+              );
+            }
             return new Response(
               JSON.stringify({
-                reply_to_user: `Arzi reply ${turnCount}`,
+                reply_to_user: 'Please share your Pension ID.',
                 reply_language: 'hi-IN',
                 doc_type: 'pension_complaint',
                 authority: 'District Social Welfare Officer, Gopalganj',
@@ -414,23 +469,19 @@ export function SelfTestRunner() {
         const sb = await mountSandbox();
         try {
           await waitFor(() =>
-            (sb.el.querySelector('[data-testid="speech-engine-pill"]')?.textContent || '').includes('Wispr Flow')
+            (sb.el.querySelector('[data-testid="speech-engine-pill"]')?.textContent || '').includes('Speech: Gemini')
           );
 
-          // Populate 5 typed turns (10 messages total) so we also verify the 8-message cap
-          for (let i = 0; i < 5; i += 1) {
-            const input = sb.el.querySelector('#type-instead-input') as HTMLInputElement;
-            setReactInputValue(input, `Typed turn ${i + 1}`);
-            input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-            const expectedCount = i + 1;
-            await waitFor(
-              () => turnCount === expectedCount && !input.disabled,
-              3000,
-              `Typed turn ${i + 1} did not complete`
-            );
-          }
+          const input = sb.el.querySelector('#flow-input') as HTMLTextAreaElement;
+          setReactInputValue(input, 'My pension stopped');
+          input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          await waitFor(
+            () => (sb.el.textContent || '').includes('Names Arzi will spell right:') &&
+              (sb.el.textContent || '').includes('Ramprasad Yadav'),
+            3000,
+            'Case card did not populate Names Arzi will spell right'
+          );
 
-          // Now record fake audio via mic button
           const micBtn = sb.el.querySelector('button[aria-label="Start speaking"]') as HTMLButtonElement;
           assert(Boolean(micBtn), 'Mic button not found');
           micBtn.click();
@@ -443,42 +494,21 @@ export function SelfTestRunner() {
           stopBtn.click();
 
           await waitFor(
-            () => capturedWisprBodies.length === 1,
+            () => capturedTranscribeBodies.length === 1,
             4000,
-            'Wispr request was not sent'
+            'Gemini transcribe request was not sent'
           );
 
-          const payload = capturedWisprBodies[0];
-          const langs = payload.language as string[];
+          const payload = capturedTranscribeBodies[0];
+          const hints = payload.vocabularyHints as string[];
+          assert(Array.isArray(hints) && hints.includes('PIO'), 'vocabularyHints must include PIO');
           assert(
-            Array.isArray(langs) && langs.join(',') === 'hi,en',
-            `Expected language ['hi','en'], got ${JSON.stringify(langs)}`
-          );
-          const ctx = payload.context as Record<string, unknown>;
-          assert((ctx.app as Record<string, unknown>)?.name === 'Arzi', 'context.app.name must be Arzi');
-          const dict = ctx.dictionary_context as string[];
-          assert(Array.isArray(dict) && dict.includes('PIO'), 'dictionary_context must include PIO');
-          assert(
-            dict.some((t) => t.includes('Ramprasad Yadav')),
-            `dictionary_context must include collected name, got ${JSON.stringify(dict)}`
+            hints.some((t) => t.includes('Ramprasad Yadav')),
+            `vocabularyHints must include collected name, got ${JSON.stringify(hints)}`
           );
           assert(
-            !dict.some((t) => t.includes('July 2026')),
-            `dictionary_context must not include dates like July 2026, got ${JSON.stringify(dict)}`
-          );
-          const conv = ctx.conversation as { messages: Array<{ role: string; content: string }> };
-          assert(
-            Array.isArray(conv?.messages) && conv.messages.length <= 8 && conv.messages.length > 0,
-            `Expected 1..8 conversation messages, got ${conv?.messages?.length}`
-          );
-          assert(
-            conv.messages.every((m) => m.role === 'user' || m.role === 'assistant'),
-            'Every conversation message role must be user or assistant'
-          );
-          assert(ctx.user_first_name === 'Ramprasad', `Expected user_first_name Ramprasad, got ${ctx.user_first_name}`);
-          assert(
-            typeof ctx.content_text === 'string' && ctx.content_text.includes('District Social Welfare Officer'),
-            'Expected content_text to contain current letter'
+            !hints.some((t) => t.includes('July 2026')),
+            `vocabularyHints must not include dates like July 2026, got ${JSON.stringify(hints)}`
           );
         } finally {
           restoreMic();
@@ -486,16 +516,16 @@ export function SelfTestRunner() {
         }
       });
 
-      // 6. Gemini schema
+      // 6. Gemini schema & editable ready letter
       await runCheck(6, async () => {
         let phase = 1;
         window.fetch = async (input) => {
           const url = String(input);
           if (url.includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: true }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: true, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           if (url.includes('/api/gemini')) {
             if (phase === 1) {
@@ -522,7 +552,9 @@ export function SelfTestRunner() {
                 authority: 'District Social Welfare Officer, Gopalganj',
                 fields: [
                   { label: 'Name', value: 'Ramprasad Yadav' },
+                  { label: 'District', value: 'Gopalganj' },
                   { label: 'Pension ID', value: 'BH-GPL-48213' },
+                  { label: 'Last Paid', value: 'July 2026' },
                 ],
                 missing: [],
                 ready: true,
@@ -538,7 +570,7 @@ export function SelfTestRunner() {
 
         const sb = await mountSandbox();
         try {
-          const input = sb.el.querySelector('#type-instead-input') as HTMLInputElement;
+          const input = sb.el.querySelector('#flow-input') as HTMLTextAreaElement;
           setReactInputValue(input, 'My pension stopped');
           input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
@@ -562,12 +594,9 @@ export function SelfTestRunner() {
             'Stamp did not turn READY TO SIGN'
           );
 
-          const paper = sb.el.querySelector('[data-testid="letter-paper"]');
-          assert(Boolean(paper), 'Letter paper element not rendered');
-          const placeholderBtn = Array.from(paper!.querySelectorAll('button')).find((b) =>
-            (b.textContent || '').includes('[Mobile number]')
-          );
-          assert(Boolean(placeholderBtn), 'Highlighted [Mobile number] placeholder not found');
+          const editor = sb.el.querySelector('[data-testid="letter-editor"]') as HTMLTextAreaElement;
+          assert(Boolean(editor), 'Ready letter should automatically open in editable textarea');
+          assert(editor.value.includes('[Mobile number]'), 'Ready letter must include [Mobile number]');
 
           const readBtn = sb.el.querySelector('[data-testid="read-letter-btn"]') as HTMLButtonElement;
           const pdfBtn = sb.el.querySelector('[data-testid="pdf-letter-btn"]') as HTMLButtonElement;
@@ -591,10 +620,10 @@ export function SelfTestRunner() {
         window.fetch = async (input) => {
           const url = String(input);
           if (url.includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: true }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: true, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           if (url.includes('/api/gemini')) {
             if (shouldBreak) {
@@ -609,10 +638,14 @@ export function SelfTestRunner() {
                 reply_language: 'en-IN',
                 doc_type: 'public_grievance',
                 authority: 'District Collector',
-                fields: [{ label: 'Name', value: 'Sita Devi' }],
+                fields: [
+                  { label: 'Name', value: 'Sita Devi' },
+                  { label: 'Location', value: 'Gopalganj' },
+                  { label: 'Problem Details', value: 'Broken village handpump' },
+                ],
                 missing: [],
                 ready: true,
-                letter: 'To, The District Collector',
+                letter: 'To, The District Collector\n\nBroken village handpump.',
                 summary_spoken: 'Summary',
               }),
               { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -623,7 +656,7 @@ export function SelfTestRunner() {
 
         const sb = await mountSandbox();
         try {
-          const input = sb.el.querySelector('#type-instead-input') as HTMLInputElement;
+          const input = sb.el.querySelector('#flow-input') as HTMLTextAreaElement;
           setReactInputValue(input, 'First valid message');
           input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
           await waitFor(
@@ -649,8 +682,12 @@ export function SelfTestRunner() {
             'Earlier valid messages must remain intact'
           );
           assert(
-            !(sb.el.textContent || '').includes('Broken second message'),
-            'Broken turn must not be added to history'
+            Boolean(findButtonByText(sb.el, 'Retry')),
+            'Retry button should appear on failed optimistic message'
+          );
+          assert(
+            Boolean(sb.el.querySelector('[data-testid="offline-template-badge"]')),
+            'Failed AI turn should automatically fall back to offline template'
           );
         } finally {
           sb.unmount();
@@ -660,27 +697,25 @@ export function SelfTestRunner() {
       // 8. Voice-edit
       await runCheck(8, async () => {
         const restoreMic = installFakeMic();
-        const capturedWispr: Array<Record<string, unknown>> = [];
         const capturedGemini: Array<Record<string, unknown>> = [];
 
         window.fetch = async (input, init) => {
           const url = String(input);
           if (url.includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: true, gemini: true }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
-          }
-          if (url.includes('/api/wispr')) {
-            capturedWispr.push(JSON.parse(String(init?.body || '{}')));
-            return new Response(JSON.stringify({ text: 'पाँच महीने' }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: true, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           if (url.includes('/api/gemini')) {
             const body = JSON.parse(String(init?.body || '{}'));
             capturedGemini.push(body);
+            if (body.mode === 'transcribe') {
+              return new Response(JSON.stringify({ text: 'पाँच महीने' }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              });
+            }
             if (body.mode === 'voice_edit') {
               return new Response(
                 JSON.stringify({
@@ -696,7 +731,12 @@ export function SelfTestRunner() {
                 reply_language: 'en-IN',
                 doc_type: 'pension_complaint',
                 authority: 'District Social Welfare Officer, Gopalganj',
-                fields: [{ label: 'Name', value: 'Ramprasad Yadav' }],
+                fields: [
+                  { label: 'Name', value: 'Ramprasad Yadav' },
+                  { label: 'District', value: 'Gopalganj' },
+                  { label: 'Pension ID', value: 'BH-GPL-48213' },
+                  { label: 'Last Paid', value: 'July 2026' },
+                ],
                 missing: [],
                 ready: true,
                 letter:
@@ -711,38 +751,22 @@ export function SelfTestRunner() {
 
         const sb = await mountSandbox();
         try {
-          const input = sb.el.querySelector('#type-instead-input') as HTMLInputElement;
+          const input = sb.el.querySelector('#flow-input') as HTMLTextAreaElement;
           setReactInputValue(input, 'Create ready letter');
           input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
           await waitFor(
-            () => (sb.el.querySelector('[data-testid="letter-paper"]')?.textContent || '').includes('four months'),
+            () => Boolean(sb.el.querySelector('[data-testid="letter-editor"]')),
             3000,
-            'Ready letter did not render'
+            'Ready editable letter did not render'
           );
 
-          // Programmatically select "four months" in the paper element
-          const paper = sb.el.querySelector('[data-testid="letter-paper"]') as HTMLElement;
-          const walker = document.createTreeWalker(paper, NodeFilter.SHOW_TEXT);
-          let targetNode: Text | null = null;
-          let idx = -1;
-          while (walker.nextNode()) {
-            const node = walker.currentNode as Text;
-            const pos = (node.textContent || '').indexOf('four months');
-            if (pos !== -1) {
-              targetNode = node;
-              idx = pos;
-              break;
-            }
-          }
-          assert(Boolean(targetNode) && idx !== -1, 'Could not find "four months" text node');
-
-          const range = document.createRange();
-          range.setStart(targetNode!, idx);
-          range.setEnd(targetNode!, idx + 'four months'.length);
-          const sel = window.getSelection()!;
-          sel.removeAllRanges();
-          sel.addRange(range);
-          document.dispatchEvent(new Event('selectionchange'));
+          // Select "four months" in the editable letter textarea
+          const editor = sb.el.querySelector('[data-testid="letter-editor"]') as HTMLTextAreaElement;
+          const pos = editor.value.indexOf('four months');
+          assert(pos !== -1, 'Could not find "four months" in letter editor');
+          editor.focus();
+          editor.setSelectionRange(pos, pos + 'four months'.length);
+          editor.dispatchEvent(new Event('select', { bubbles: true }));
 
           await waitFor(
             () => (sb.el.textContent || '').includes('Selected: four months'),
@@ -760,21 +784,15 @@ export function SelfTestRunner() {
           fixBtn.click();
 
           await waitFor(
-            () => (sb.el.querySelector('[data-testid="letter-paper"]')?.textContent || '').includes('five months'),
+            () => (sb.el.querySelector('[data-testid="letter-editor"]') as HTMLTextAreaElement)?.value.includes('five months'),
             4000,
             'Letter was not updated with five months'
           );
 
-          assert(capturedWispr.length === 1, 'Expected 1 Wispr request during voice edit');
-          const tb = (capturedWispr[0].context as Record<string, unknown>)?.textbox_contents as Record<string, string>;
-          assert(tb?.selected_text === 'four months', `Expected selected_text "four months", got ${tb?.selected_text}`);
-          assert(typeof tb?.before_text === 'string' && tb.before_text.length > 0, 'Expected non-empty before_text');
-          assert(typeof tb?.after_text === 'string' && tb.after_text.length > 0, 'Expected non-empty after_text');
-
-          const updatedPaperText = sb.el.querySelector('[data-testid="letter-paper"]')?.textContent || '';
-          const fiveMatches = updatedPaperText.match(/five months/g) || [];
+          const updatedEditorText = (sb.el.querySelector('[data-testid="letter-editor"]') as HTMLTextAreaElement).value;
+          const fiveMatches = updatedEditorText.match(/five months/g) || [];
           assert(fiveMatches.length === 1, 'Letter should contain "five months" exactly once');
-          assert(!updatedPaperText.includes('four months'), '"four months" must be gone from letter');
+          assert(!updatedEditorText.includes('four months'), '"four months" must be gone from letter');
           assert(
             (sb.el.textContent || '').includes('✏️ four months → five months'),
             'Chat note "✏️ four months → five months" must appear'
@@ -783,8 +801,13 @@ export function SelfTestRunner() {
           // Send another turn and verify Gemini history includes the edit
           setReactInputValue(input, 'Check history');
           input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-          await waitFor(() => capturedGemini.length >= 3, 3000, 'Follow-up turn not sent');
-          const lastGemini = capturedGemini[capturedGemini.length - 1];
+          await waitFor(
+            () => capturedGemini.filter((g) => g.mode === 'think').length >= 2,
+            3000,
+            'Follow-up turn not sent'
+          );
+          const thinkCalls = capturedGemini.filter((g) => g.mode === 'think');
+          const lastGemini = thinkCalls[thinkCalls.length - 1];
           const hist = lastGemini.messages as Array<{ role: string; text: string }>;
           assert(
             hist.some((m) => m.text.includes('five months') && m.text.includes('four months')),
@@ -800,10 +823,10 @@ export function SelfTestRunner() {
       await runCheck(9, async () => {
         window.fetch = async (input) => {
           if (String(input).includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: false }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: false, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           return new Response('{}', { status: 404 });
         };
@@ -855,10 +878,10 @@ export function SelfTestRunner() {
       await runCheck(10, async () => {
         window.fetch = async (input) => {
           if (String(input).includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: false }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: false, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           return new Response('{}', { status: 404 });
         };
@@ -917,10 +940,10 @@ export function SelfTestRunner() {
       await runCheck(12, async () => {
         window.fetch = async (input) => {
           if (String(input).includes('/api/health')) {
-            return new Response(JSON.stringify({ wispr: false, gemini: false }), {
-              status: 200,
-              headers: { 'Content-Type': 'application/json' },
-            });
+            return new Response(
+              JSON.stringify({ gemini: false, model: 'gemini-4-hydrogen' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           return new Response('{}', { status: 404 });
         };

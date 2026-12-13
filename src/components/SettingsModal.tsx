@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Eye, EyeOff } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   AppSettings,
   LetterLanguageSetting,
@@ -20,8 +20,6 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
-  const [showWisprKey, setShowWisprKey] = useState(false);
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -79,8 +77,7 @@ export function SettingsModal({
               }
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-sm font-medium text-[#1d2a4d]"
             >
-              <option value="auto">Auto (Wispr Flow → Gemini → Browser)</option>
-              <option value="wispr">Wispr Flow</option>
+              <option value="auto">Auto (Gemini → Browser)</option>
               <option value="gemini">Gemini Audio Transcription</option>
               <option value="browser">Browser SpeechRecognition</option>
             </select>
@@ -156,71 +153,6 @@ export function SettingsModal({
               placeholder="gemini-4-hydrogen"
               className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-sm text-[#1d2a4d]"
             />
-          </div>
-
-          {/* Optional Local Testing Keys */}
-          <div className="rounded-xl border border-[#1d2a4d]/15 bg-[#f6f1e7]/70 p-3.5 space-y-3">
-            <div className="text-xs font-bold uppercase tracking-wider text-[#1d2a4d]/75">
-              Optional keys for local testing (server .env takes priority)
-            </div>
-
-            <div>
-              <label
-                htmlFor="wispr-key-input"
-                className="block text-xs font-bold text-[#1d2a4d]"
-              >
-                Wispr Flow API key (optional)
-              </label>
-              <div className="mt-1 flex items-center gap-2">
-                <input
-                  id="wispr-key-input"
-                  type={showWisprKey ? 'text' : 'password'}
-                  value={draft.wisprKey}
-                  onChange={(e) =>
-                    setDraft({ ...draft, wisprKey: e.target.value })
-                  }
-                  placeholder="Optional for local testing"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#1d2a4d]/25 bg-white px-3 py-2 text-sm text-[#1d2a4d]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowWisprKey((v) => !v)}
-                  aria-label="Toggle Wispr key visibility"
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#1d2a4d]/20 bg-white text-[#1d2a4d]"
-                >
-                  {showWisprKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="gemini-key-input"
-                className="block text-xs font-bold text-[#1d2a4d]"
-              >
-                Gemini API key (optional)
-              </label>
-              <div className="mt-1 flex items-center gap-2">
-                <input
-                  id="gemini-key-input"
-                  type={showGeminiKey ? 'text' : 'password'}
-                  value={draft.geminiKey}
-                  onChange={(e) =>
-                    setDraft({ ...draft, geminiKey: e.target.value })
-                  }
-                  placeholder="Optional for local testing"
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#1d2a4d]/25 bg-white px-3 py-2 text-sm text-[#1d2a4d]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowGeminiKey((v) => !v)}
-                  aria-label="Toggle Gemini key visibility"
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#1d2a4d]/20 bg-white text-[#1d2a4d]"
-                >
-                  {showGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2">

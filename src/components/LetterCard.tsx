@@ -10,18 +10,21 @@ import {
   Pencil,
   Eye,
 } from 'lucide-react';
-import { LetterSelection } from '../types';
+import { LetterSelection, LetterSource } from '../types';
 
 interface LetterCardProps {
   letter: string;
   summarySpoken: string;
   replyLanguage: string;
+  letterSource?: LetterSource;
+  isReady?: boolean;
   isVoiceEditing: boolean;
   isRefiningEdit?: boolean;
   isBusy: boolean;
   onChangeLetter: (next: string) => void;
   onReadAloud: () => void;
   onToggleVoiceEdit: (selection: LetterSelection | null) => void;
+  onRecordSubmitted?: (channel: 'pdf' | 'whatsapp') => void;
 }
 
 function renderLetterWithPlaceholders(
@@ -64,12 +67,15 @@ function renderLetterWithPlaceholders(
 export function LetterCard({
   letter,
   summarySpoken,
+  letterSource,
+  isReady = false,
   isVoiceEditing,
   isRefiningEdit = false,
   isBusy,
   onChangeLetter,
   onReadAloud,
   onToggleVoiceEdit,
+  onRecordSubmitted,
 }: LetterCardProps) {
   const [editMode, setEditMode] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -78,6 +84,7 @@ export function LetterCard({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const prevReadyRef = useRef(false);
 
   const hasLetter = letter.trim().length > 0;
 
@@ -141,8 +148,18 @@ export function LetterCard({
     if (!hasLetter) {
       setSelection(null);
       setSelectionHint(null);
+      setEditMode(false);
+      prevReadyRef.current = false;
     }
   }, [hasLetter]);
+
+  // Automatically make the letter editable once it becomes READY TO SIGN
+  useEffect(() => {
+    if (isReady && hasLetter && !prevReadyRef.current) {
+      setEditMode(true);
+    }
+    prevReadyRef.current = Boolean(isReady && hasLetter);
+  }, [isReady, hasLetter]);
 
   const handleTextareaSelect = () => {
     const el = textareaRef.current;
@@ -208,6 +225,7 @@ export function LetterCard({
 
   const handlePrintPdf = () => {
     if (!hasLetter) return;
+    onRecordSubmitted?.('pdf');
     window.print();
   };
 
@@ -225,11 +243,23 @@ export function LetterCard({
       {/* Top Toolbar */}
       <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#1d2a4d]/10 pb-3.5">
         <div className="min-w-0 flex-1">
-          <h3 className="font-heading text-lg font-bold text-[#1d2a4d]">
-            Formal Application · औपचारिक अर्ज़ी
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-heading text-lg font-bold text-[#1d2a4d]">
+              Formal Application · औपचारिक अर्ज़ी
+            </h3>
+            {hasLetter && letterSource === 'template' && (
+              <span
+                data-testid="offline-template-badge"
+                className="inline-flex items-center rounded-md border border-[#1d2a4d]/20 bg-[#f6f1e7] px-2 py-0.5 text-[11px] font-semibold text-[#1d2a4d]/80"
+              >
+                Built from offline template
+              </span>
+            )}
+          </div>
           <p className="text-xs font-medium text-[#1d2a4d]/70">
-            Select any words or tap a [highlighted] item to fix it by voice
+            {editMode
+              ? 'Editable — type or dictate directly with Wispr Flow, or highlight words to fix by voice'
+              : 'Select any words or tap a [highlighted] item to fix it by voice'}
           </p>
         </div>
 
@@ -297,7 +327,7 @@ export function LetterCard({
             ) : (
               <>
                 <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>🎙 Fix selected text by voice</span>
+                <span>Fix selected text by voice</span>
               </>
             )}
           </button>
@@ -331,6 +361,7 @@ export function LetterCard({
       ) : editMode ? (
         <textarea
           ref={textareaRef}
+          data-testid="letter-editor"
           value={letter}
           onChange={(e) => onChangeLetter(e.target.value)}
           onSelect={handleTextareaSelect}
@@ -369,7 +400,7 @@ export function LetterCard({
           className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#1d2a4d] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#141e38] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
         >
           <Volume2 className="h-4 w-4" aria-hidden="true" />
-          <span>🔊 Read it to me</span>
+          <span>Read it to me</span>
         </button>
 
         <button
@@ -389,6 +420,7 @@ export function LetterCard({
             href={whatsappHref}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() => onRecordSubmitted?.('whatsapp')}
             className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-emerald-700 bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap shrink-0"
           >
             <Share2 className="h-4 w-4" aria-hidden="true" />

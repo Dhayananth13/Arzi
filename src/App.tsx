@@ -4,25 +4,45 @@ import { ConversationPanel } from './components/ConversationPanel';
 import { CaseCard } from './components/CaseCard';
 import { LetterCard } from './components/LetterCard';
 import { SettingsModal } from './components/SettingsModal';
+import { ApplicationsDrawer } from './components/ApplicationsDrawer';
 import { HeroShowcase, StorySections } from './components/ShowcaseSections';
 import {
   AppSettings,
   CaseState,
   ChatMessage,
+  DocType,
   HealthStatus,
   LANGUAGE_OPTIONS_BY_CODE,
   LanguageCode,
   LetterSelection,
+  SavedApplication,
 } from './types';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { ActiveRecording, startMicRecording } from './utils/audio';
 import {
   buildDictionaryContext,
-  extractUserName,
   isBrowserSpeechRecognitionSupported,
   runBrowserSpeechRecognition,
-  speakText,
+  speakWithGemini,
   stopSpeaking,
 } from './utils/speech';
+import {
+  buildFollowUpUserPrompt,
+  buildOfflineFollowUp,
+  formatIndianDate,
+  loadApplications,
+  saveApplications,
+  simulateThirtyDaysElapsed,
+  upsertSubmittedApplication,
+} from './utils/applications';
+import {
+  buildTemplateFallbackCase,
+  detectDocTypeFromText,
+  getRetrySpokenMessage,
+} from './utils/templates';
+import { buildValidatedCaseTurn } from './utils/caseEngine';
+
+const AI_THINK_TIMEOUT_MS = 8000;
 import {
   DEMO_ARZI_FINAL_REPLY,
   DEMO_ARZI_QUESTION,
@@ -37,8 +57,6 @@ const SETTINGS_STORAGE_KEY = 'arzi_settings_v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   speechEngine: 'auto',
-  wisprKey: '',
-  geminiKey: '',
   geminiModel: 'gemini-4-hydrogen',
   letterLanguage: 'en',
   speakReplies: true,
@@ -48,14 +66,32 @@ function loadSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    const merged: AppSettings = {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
+    const parsed = JSON.parse(raw) as Partial<AppSettings> & {
+      speechEngine?: string;
     };
-    if (!merged.geminiModel || merged.geminiModel.trim() === 'gemini-3.5-flash') {
-      merged.geminiModel = DEFAULT_SETTINGS.geminiModel;
-    }
+    const normalizedEngine: AppSettings['speechEngine'] =
+      parsed.speechEngine === 'gemini' ||
+      parsed.speechEngine === 'browser' ||
+      parsed.speechEngine === 'auto'
+        ? parsed.speechEngine
+        : 'auto';
+    const merged: AppSettings = {
+      speechEngine: normalizedEngine,
+      geminiModel:
+        typeof parsed.geminiModel === 'string' && parsed.geminiModel.trim()
+          ? parsed.geminiModel.trim()
+          : DEFAULT_SETTINGS.geminiModel,
+      letterLanguage:
+        parsed.letterLanguage === 'hi' ||
+        parsed.letterLanguage === 'speaker' ||
+        parsed.letterLanguage === 'en'
+          ? parsed.letterLanguage
+          : DEFAULT_SETTINGS.letterLanguage,
+      speakReplies:
+        typeof parsed.speakReplies === 'boolean'
+          ? parsed.speakReplies
+          : DEFAULT_SETTINGS.speakReplies,
+    };
     return merged;
   } catch {
     return DEFAULT_SETTINGS;
@@ -70,34 +106,22 @@ function saveSettings(next: AppSettings) {
   }
 }
 
-function isUsableKey(val: string | undefined): boolean {
-  if (!val) return false;
-  const trimmed = val.trim();
-  return trimmed.length > 0 && !trimmed.startsWith('your-');
-}
-
 function createId(prefix = 'msg'): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function parseWisprTranscript(data: Record<string, unknown>): string {
-  const candidates = [
-    data.text,
-    data.transcript,
-    data.output,
-    (data.result as Record<string, unknown> | undefined)?.text,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
-  }
-  return '';
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 const HEALTH_CACHE_TTL_MS = 30_000;
 let cachedHealth: { data: HealthStatus; fetchedAt: number } | null = null;
 let healthInFlight: Promise<HealthStatus> | null = null;
+
+export function resetHealthCache() {
+  cachedHealth = null;
+  healthInFlight = null;
+}
 
 function fetchHealthCached(): Promise<HealthStatus> {
   if (cachedHealth && Date.now() - cachedHealth.fetchedAt < HEALTH_CACHE_TTL_MS) {
@@ -108,13 +132,13 @@ function fetchHealthCached(): Promise<HealthStatus> {
       .then((res) => res.json())
       .then((data: HealthStatus) => {
         const normalized: HealthStatus = {
-          wispr: Boolean(data?.wispr),
           gemini: Boolean(data?.gemini),
+          model: typeof data?.model === 'string' ? data.model : undefined,
         };
         cachedHealth = { data: normalized, fetchedAt: Date.now() };
         return normalized;
       })
-      .catch(() => ({ wispr: false, gemini: false }))
+      .catch(() => ({ gemini: false }))
       .finally(() => {
         healthInFlight = null;
       });
@@ -124,19 +148,21 @@ function fetchHealthCached(): Promise<HealthStatus> {
 
 export default function App() {
   const [health, setHealth] = useState<HealthStatus>(
-    () => cachedHealth?.data || { wispr: false, gemini: false }
+    () => cachedHealth?.data || { gemini: false }
   );
-  const [healthLoaded, setHealthLoaded] = useState(() => Boolean(cachedHealth));
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [applications, setApplications] = useState<SavedApplication[]>(() =>
+    loadApplications()
+  );
+  const [applicationsOpen, setApplicationsOpen] = useState(false);
+  const [hasDemoSession, setHasDemoSession] = useState(false);
+  const { isInstallable, install: installPwa } = usePWAInstall();
 
   const [selectedLanguages, setSelectedLanguages] = useState<LanguageCode[]>([
     'hi',
     'en',
   ]);
-  const [conversationId, setConversationId] = useState<string>(() =>
-    createId('conv')
-  );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [caseState, setCaseState] = useState<CaseState | null>(null);
 
@@ -147,7 +173,9 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isDemoRunning, setIsDemoRunning] = useState(false);
   const [statusText, setStatusText] = useState('Ready to listen');
-  const [keyWarningText, setKeyWarningText] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [showTemplateFallback, setShowTemplateFallback] = useState(false);
+  const lastUserStatementRef = useRef<string>('');
 
   const recordingRef = useRef<ActiveRecording | null>(null);
   const browserRecRef = useRef<{
@@ -156,6 +184,8 @@ export default function App() {
   } | null>(null);
   const pendingSelectionRef = useRef<LetterSelection | null>(null);
   const demoTimersRef = useRef<number[]>([]);
+  const letterEditTimerRef = useRef<number | null>(null);
+  const lastCommittedLetterRef = useRef<string>('');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToWorkspace = () => {
@@ -167,7 +197,6 @@ export default function App() {
     fetchHealthCached().then((data) => {
       if (!active) return;
       setHealth(data);
-      setHealthLoaded(true);
     });
     return () => {
       active = false;
@@ -179,31 +208,33 @@ export default function App() {
     demoTimersRef.current = [];
   }, []);
 
+  const clearLetterEditTimer = useCallback(() => {
+    if (letterEditTimerRef.current !== null) {
+      window.clearTimeout(letterEditTimerRef.current);
+      letterEditTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       clearDemoTimers();
+      clearLetterEditTimer();
       recordingRef.current?.cancel();
       stopSpeaking();
     };
-  }, [clearDemoTimers]);
+  }, [clearDemoTimers, clearLetterEditTimer]);
 
-  const hasWispr = health.wispr || isUsableKey(settings.wisprKey);
-  const hasGemini = health.gemini || isUsableKey(settings.geminiKey);
+  const hasGemini = health.gemini;
 
   const activeEngineLabel = useMemo(() => {
-    if (settings.speechEngine === 'wispr') {
-      return hasWispr ? 'Wispr Flow' : 'Wispr (key not set)';
+    if (settings.speechEngine === 'browser') {
+      return 'Speech: Browser';
     }
     if (settings.speechEngine === 'gemini') {
-      return hasGemini ? 'Gemini' : 'Gemini (key not set)';
+      return 'Speech: Gemini';
     }
-    if (settings.speechEngine === 'browser') {
-      return 'Browser';
-    }
-    if (hasWispr) return 'Wispr Flow';
-    if (hasGemini) return 'Gemini';
-    return 'Browser';
-  }, [settings.speechEngine, hasWispr, hasGemini]);
+    return hasGemini ? 'Speech: Gemini' : 'Speech: Browser';
+  }, [settings.speechEngine, hasGemini]);
 
   const dictionaryContext = useMemo(
     () =>
@@ -215,111 +246,32 @@ export default function App() {
   );
 
   const speakIfEnabled = useCallback(
-    (text: string, lang: string) => {
+    (text: string, lang: string, cacheKey?: string) => {
       if (!settings.speakReplies || !text.trim()) return;
       setIsSpeaking(true);
-      speakText(text, lang, () => setIsSpeaking(false));
-    },
-    [settings.speakReplies]
-  );
-
-  const buildAuthHeaders = useCallback(() => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (isUsableKey(settings.wisprKey)) {
-      headers['x-wispr-key'] = settings.wisprKey.trim();
-    }
-    if (isUsableKey(settings.geminiKey)) {
-      headers['x-gemini-key'] = settings.geminiKey.trim();
-    }
-    return headers;
-  }, [settings.wisprKey, settings.geminiKey]);
-
-  const buildWisprContext = useCallback(
-    (
-      history: ChatMessage[],
-      textboxSelection?: LetterSelection | null
-    ): Record<string, unknown> => {
-      const { firstName, lastName } = extractUserName(caseState?.fields || []);
-      const last8 = history
-        .filter(
-          (m) =>
-            !m.isOptimistic &&
-            m.status !== 'error' &&
-            m.text.trim().length > 0
-        )
-        .slice(-8)
-        .map((m) => ({
-          role: m.role,
-          content: m.text,
-        }));
-
-      const ctx: Record<string, unknown> = {
-        app: { name: 'Arzi', type: 'other' },
-        dictionary_context: dictionaryContext,
-        conversation: {
-          id: conversationId,
-          participants: ['Citizen', 'Arzi'],
-          messages: last8,
-        },
-      };
-
-      if (firstName) ctx.user_first_name = firstName;
-      if (lastName) ctx.user_last_name = lastName;
-      if (caseState?.letter) ctx.content_text = caseState.letter;
-      if (textboxSelection) {
-        ctx.textbox_contents = {
-          before_text: textboxSelection.beforeText.slice(-600),
-          selected_text: textboxSelection.selectedText,
-          after_text: textboxSelection.afterText.slice(0, 600),
-        };
-      }
-
-      return ctx;
-    },
-    [caseState, conversationId, dictionaryContext]
-  );
-
-  const callWispr = useCallback(
-    async (
-      audioBase64: string,
-      history: ChatMessage[],
-      textboxSelection?: LetterSelection | null
-    ): Promise<string> => {
-      const res = await fetch('/api/wispr', {
-        method: 'POST',
-        headers: buildAuthHeaders(),
-        body: JSON.stringify({
-          audio: audioBase64,
-          language: selectedLanguages,
-          context: buildWisprContext(history, textboxSelection),
-        }),
+      speakWithGemini({
+        text,
+        lang,
+        cacheKey,
+        useGemini: hasGemini,
+        onEnd: () => setIsSpeaking(false),
       });
-
-      let data: Record<string, unknown> = {};
-      try {
-        data = await res.json();
-      } catch {
-        throw new Error('Could not read speech service response.');
-      }
-
-      if (!res.ok) {
-        const msg =
-          data?.error === 'key not set'
-            ? `key not set (${String(data.key || 'Wispr')})`
-            : String(data?.error || 'Wispr transcription failed');
-        throw new Error(msg);
-      }
-
-      const transcript = parseWisprTranscript(data);
-      if (!transcript) {
-        throw new Error('No speech recognized by Wispr Flow');
-      }
-      return transcript;
     },
-    [buildAuthHeaders, buildWisprContext, selectedLanguages]
+    [hasGemini, settings.speakReplies]
   );
+
+  const speakRetryPrompt = useCallback(() => {
+    const retryPrompt = getRetrySpokenMessage(selectedLanguages);
+    setIsSpeaking(true);
+    speakWithGemini({
+      text: retryPrompt.text,
+      lang: retryPrompt.lang,
+      cacheKey: `retry:${retryPrompt.lang}`,
+      useGemini: hasGemini,
+      onEnd: () => setIsSpeaking(false),
+    });
+    return retryPrompt;
+  }, [hasGemini, selectedLanguages]);
 
   const callGeminiTranscribe = useCallback(
     async (audioBase64: string): Promise<string> => {
@@ -328,11 +280,12 @@ export default function App() {
       );
       const res = await fetch('/api/gemini', {
         method: 'POST',
-        headers: buildAuthHeaders(),
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'transcribe',
           audio: audioBase64,
           languages: langNames,
+          vocabularyHints: dictionaryContext,
           model: settings.geminiModel,
         }),
       });
@@ -341,68 +294,34 @@ export default function App() {
       try {
         data = await res.json();
       } catch {
-        throw new Error('Could not read transcription response.');
+        throw new Error('transcribe_failed');
       }
 
       if (!res.ok) {
-        const msg =
-          data?.error === 'key not set'
-            ? `key not set (${String(data.key || 'Gemini')})`
-            : String(data?.error || 'Gemini transcription failed');
-        throw new Error(msg);
+        throw new Error('transcribe_failed');
       }
 
       if (!data?.text || !String(data.text).trim()) {
-        throw new Error('Could not hear speech clearly. Please try again.');
+        throw new Error('transcribe_empty');
       }
       return String(data.text).trim();
     },
-    [buildAuthHeaders, selectedLanguages, settings.geminiModel]
+    [dictionaryContext, selectedLanguages, settings.geminiModel]
   );
 
   const transcribeRecordedAudio = useCallback(
-    async (
-      audioBase64: string,
-      history: ChatMessage[],
-      textboxSelection?: LetterSelection | null
-    ): Promise<string> => {
-      const pref = settings.speechEngine;
-
-      if (pref === 'wispr') {
-        return callWispr(audioBase64, history, textboxSelection);
-      }
-      if (pref === 'gemini') {
-        return callGeminiTranscribe(audioBase64);
-      }
-
-      // Auto order: Wispr Flow -> Gemini audio transcription
-      if (hasWispr) {
-        try {
-          setStatusText('Transcribing with Wispr Flow…');
-          return await callWispr(audioBase64, history, textboxSelection);
-        } catch (wisprErr) {
-          if (hasGemini) {
-            setStatusText('Falling back to Gemini transcription…');
-            return await callGeminiTranscribe(audioBase64);
-          }
-          throw wisprErr;
-        }
-      }
-
-      if (hasGemini) {
-        setStatusText('Transcribing speech with Gemini…');
+    async (audioBase64: string): Promise<string> => {
+      setStatusText('Transcribing speech with Gemini…');
+      try {
+        return await callGeminiTranscribe(audioBase64);
+      } catch {
+        const retryPrompt = speakRetryPrompt();
+        setStatusText(retryPrompt.text);
+        await waitMs(300);
         return await callGeminiTranscribe(audioBase64);
       }
-
-      return callWispr(audioBase64, history, textboxSelection);
     },
-    [
-      callGeminiTranscribe,
-      callWispr,
-      hasGemini,
-      hasWispr,
-      settings.speechEngine,
-    ]
+    [callGeminiTranscribe, speakRetryPrompt]
   );
 
   const runGeminiThink = useCallback(
@@ -410,7 +329,8 @@ export default function App() {
       userMessage: ChatMessage,
       priorMessages: ChatMessage[],
       currentCaseState: CaseState | null,
-      pendingAssistantId: string
+      pendingAssistantId: string,
+      preserveAuthority = false
     ) => {
       setStatusText('Drafting petition with Arzi…');
       const todayDate = new Date().toLocaleDateString('en-IN', {
@@ -427,62 +347,84 @@ export default function App() {
         text: m.text,
       }));
 
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: buildAuthHeaders(),
-        body: JSON.stringify({
-          mode: 'think',
-          model: settings.geminiModel,
-          letterLanguage: settings.letterLanguage,
-          selectedLanguages,
-          todayDate,
-          currentCase: currentCaseState,
-          messages: conversationPayload,
-        }),
-      });
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(
+        () => controller.abort(),
+        AI_THINK_TIMEOUT_MS
+      );
+
+      let res: Response;
+      try {
+        res = await fetch('/api/gemini', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            mode: 'think',
+            model: settings.geminiModel,
+            letterLanguage: settings.letterLanguage,
+            selectedLanguages,
+            todayDate,
+            currentCase: currentCaseState,
+            messages: conversationPayload,
+          }),
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw new Error('think_timeout');
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       let data: Record<string, unknown>;
       try {
         data = await res.json();
       } catch {
-        throw new Error('Arzi received an unreadable reply from the model. Please try again.');
+        throw new Error('think_unreadable');
       }
 
       if (!res.ok) {
-        const msg =
-          data?.error === 'key not set'
-            ? `key not set (${String(data.key || 'Gemini')})`
-            : String(data?.error || 'Could not generate response. Please try again.');
-        throw new Error(msg);
+        throw new Error('think_failed');
       }
 
       if (typeof data?.reply_to_user !== 'string' || !data.reply_to_user.trim()) {
-        throw new Error('Model returned an incomplete reply. Please try again.');
+        throw new Error('think_incomplete');
       }
 
-      const replyLang =
-        typeof data.reply_language === 'string' && data.reply_language
-          ? data.reply_language
-          : 'hi-IN';
-      const replyText = data.reply_to_user;
+      const normalized = buildValidatedCaseTurn({
+        latestUserUtterance: userMessage.text,
+        priorCase: currentCaseState,
+        selectedLanguages,
+        todayDate,
+        preserveAuthority,
+        aiResult: {
+          doc_type: data.doc_type as DocType | undefined,
+          authority:
+            typeof data.authority === 'string' ? data.authority : undefined,
+          fields: Array.isArray(data.fields)
+            ? (data.fields as CaseState['fields'])
+            : undefined,
+          letter: typeof data.letter === 'string' ? data.letter : undefined,
+          reply_to_user: data.reply_to_user,
+          reply_language:
+            typeof data.reply_language === 'string'
+              ? data.reply_language
+              : undefined,
+          summary_spoken:
+            typeof data.summary_spoken === 'string'
+              ? data.summary_spoken
+              : undefined,
+        },
+      });
 
-      const updatedCase: CaseState = {
-        doc_type: (data.doc_type as CaseState['doc_type']) || 'other_application',
-        authority:
-          typeof data.authority === 'string' && data.authority
-            ? data.authority
-            : 'Concerned Government Authority',
-        fields: Array.isArray(data.fields) ? data.fields : [],
-        missing: Array.isArray(data.missing) ? data.missing : [],
-        ready: Boolean(data.ready),
-        letter: typeof data.letter === 'string' ? data.letter : '',
-        summary_spoken:
-          typeof data.summary_spoken === 'string' && data.summary_spoken
-            ? data.summary_spoken
-            : replyText,
-        reply_language: replyLang,
-      };
+      const updatedCase = normalized.caseState;
+      const replyText = normalized.replyText;
+      const replyLang = normalized.replyLanguage;
 
+      clearLetterEditTimer();
+      lastCommittedLetterRef.current = updatedCase.letter;
       setCaseState(updatedCase);
 
       const assistantMsg: ChatMessage = {
@@ -504,11 +446,13 @@ export default function App() {
           return m;
         })
       );
+      setFallbackNotice(null);
+      setShowTemplateFallback(false);
       setStatusText('Ready to listen');
-      speakIfEnabled(replyText, replyLang);
+      speakIfEnabled(replyText, replyLang, assistantMsg.id);
     },
     [
-      buildAuthHeaders,
+      clearLetterEditTimer,
       selectedLanguages,
       settings.geminiModel,
       settings.letterLanguage,
@@ -521,9 +465,13 @@ export default function App() {
       const cleanText = spokenText.trim();
       if (!cleanText) return;
 
-      setKeyWarningText(null);
+      lastUserStatementRef.current = cleanText;
+      setFallbackNotice(null);
+      setShowTemplateFallback(false);
       const userId = existingOptimisticUserId || createId('user');
       const pendingAssistantId = createId('arzi-pending');
+      const todayDate = formatIndianDate(new Date());
+
       const userMsg: ChatMessage = {
         id: userId,
         role: 'user',
@@ -543,6 +491,44 @@ export default function App() {
         (m) => m.id !== userId && !m.isOptimistic && m.status !== 'error'
       );
 
+      // Offline deterministic mode when Gemini is not available
+      if (!hasGemini) {
+        const offlineTurn = buildValidatedCaseTurn({
+          latestUserUtterance: cleanText,
+          priorCase: caseState,
+          selectedLanguages,
+          todayDate,
+          aiResult: null,
+          forceTemplate: true,
+        });
+        clearLetterEditTimer();
+        lastCommittedLetterRef.current = offlineTurn.caseState.letter;
+        setCaseState(offlineTurn.caseState);
+
+        const assistantId = createId('arzi-offline');
+        setMessages((prev) => {
+          const withoutOld = prev.filter(
+            (m) => m.id !== userId && m.status !== 'error'
+          );
+          return [
+            ...withoutOld,
+            { ...userMsg, status: 'sent' as const },
+            {
+              id: assistantId,
+              role: 'assistant',
+              text: offlineTurn.replyText,
+              language: offlineTurn.replyLanguage,
+              status: 'sent' as const,
+            },
+          ];
+        });
+        setFallbackNotice(null);
+        setShowTemplateFallback(false);
+        setStatusText('Built from offline template');
+        speakIfEnabled(offlineTurn.replyText, offlineTurn.replyLanguage, assistantId);
+        return;
+      }
+
       // Optimistically render user turn + drafting indicator immediately
       setMessages((prev) => {
         const withoutOld = prev.filter(
@@ -552,53 +538,129 @@ export default function App() {
       });
       setIsBusy(true);
 
+      const tryThink = () =>
+        runGeminiThink(userMsg, priorMessages, caseState, pendingAssistantId);
+
       try {
-        await runGeminiThink(
-          userMsg,
-          priorMessages,
-          caseState,
-          pendingAssistantId
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Something went wrong';
-        if (msg.toLowerCase().includes('key not set')) {
-          const replyMsg: ChatMessage = {
-            id: createId('arzi-key'),
-            role: 'assistant',
-            text: 'Key not set — live AI replies need a Gemini key in .env or Settings. You can still try ▶ Demo.',
-            language: 'en-IN',
-            status: 'sent',
-          };
-          setMessages((prev) =>
-            prev.map((m) => {
-              if (m.id === userId) return { ...m, isOptimistic: false, status: 'sent' };
-              if (m.id === pendingAssistantId) return replyMsg;
+        try {
+          await tryThink();
+        } catch (firstErr) {
+          // If AI timed out at 8s, fall back to offline template immediately instead of waiting another 8s
+          if (firstErr instanceof Error && firstErr.message === 'think_timeout') {
+            throw firstErr;
+          }
+          // Speak localized retry prompt aloud and retry once automatically
+          const retryPrompt = speakRetryPrompt();
+          setStatusText(retryPrompt.text);
+          await waitMs(300);
+          await tryThink();
+        }
+      } catch {
+        // Build letter automatically from 12-type offline template + collected fields
+        const offlineTurn = buildValidatedCaseTurn({
+          latestUserUtterance: cleanText,
+          priorCase: caseState,
+          selectedLanguages,
+          todayDate,
+          aiResult: null,
+          forceTemplate: true,
+        });
+
+        clearLetterEditTimer();
+        lastCommittedLetterRef.current = offlineTurn.caseState.letter;
+        setCaseState(offlineTurn.caseState);
+
+        const retryPrompt = getRetrySpokenMessage(selectedLanguages);
+        const fallbackReplyId = createId('arzi-offline');
+        // Keep user turn retryable + show friendly alert, while delivering the working offline template letter & next question
+        setMessages((prev) =>
+          prev
+            .map((m) => {
+              if (m.id === userId) {
+                return { ...m, isOptimistic: false, status: 'error' as const };
+              }
+              if (m.id === pendingAssistantId) {
+                return {
+                  id: fallbackReplyId,
+                  role: 'assistant' as const,
+                  text: offlineTurn.replyText,
+                  language: offlineTurn.replyLanguage,
+                  status: 'sent' as const,
+                };
+              }
               return m;
             })
-          );
-          setKeyWarningText(
-            'Key not set — add a Gemini key in .env or Settings, or try ▶ Demo.'
-          );
-          setStatusText('Key not set');
-        } else {
-          // Roll back optimistic assistant bubble and flag user message for one-tap retry
-          setMessages((prev) =>
-            prev
-              .filter((m) => m.id !== pendingAssistantId)
-              .map((m) =>
-                m.id === userId
-                  ? { ...m, isOptimistic: false, status: 'error' }
-                  : m
-              )
-          );
-          setKeyWarningText(msg);
-          setStatusText('Could not send — tap Retry on your message');
-        }
+        );
+        setFallbackNotice(retryPrompt.text);
+        setShowTemplateFallback(true);
+        setStatusText('Built from offline template');
+        speakIfEnabled(
+          offlineTurn.replyText,
+          offlineTurn.replyLanguage,
+          fallbackReplyId
+        );
       } finally {
         setIsBusy(false);
       }
     },
-    [caseState, messages, runGeminiThink]
+    [
+      caseState,
+      clearLetterEditTimer,
+      hasGemini,
+      messages,
+      runGeminiThink,
+      selectedLanguages,
+      speakIfEnabled,
+      speakRetryPrompt,
+    ]
+  );
+
+  const handleUseTemplateFallback = useCallback(
+    (explicitDocType?: DocType) => {
+      const statement = lastUserStatementRef.current;
+      const chosenType =
+        explicitDocType ||
+        caseState?.doc_type ||
+        detectDocTypeFromText(statement);
+      const todayDate = formatIndianDate(new Date());
+      const { caseState: templateCase, assistantReply } =
+        buildTemplateFallbackCase(
+          chosenType,
+          statement,
+          selectedLanguages,
+          todayDate,
+          caseState?.fields || []
+        );
+
+      clearLetterEditTimer();
+      lastCommittedLetterRef.current = templateCase.letter;
+      setCaseState(templateCase);
+      setFallbackNotice(null);
+      setShowTemplateFallback(false);
+
+      const replyId = createId('arzi-template');
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.status === 'error' ? { ...m, status: 'sent' as const } : m
+        ),
+        {
+          id: replyId,
+          role: 'assistant',
+          text: assistantReply,
+          language: templateCase.reply_language,
+          status: 'sent',
+        },
+      ]);
+      setStatusText('Built from offline template');
+      speakIfEnabled(assistantReply, templateCase.reply_language, replyId);
+    },
+    [
+      caseState?.doc_type,
+      caseState?.fields,
+      clearLetterEditTimer,
+      selectedLanguages,
+      speakIfEnabled,
+    ]
   );
 
   const handleRetryMessage = useCallback(
@@ -613,7 +675,8 @@ export default function App() {
     if (isBusy) return;
     stopSpeaking();
     setIsSpeaking(false);
-    setKeyWarningText(null);
+    setFallbackNotice(null);
+    setShowTemplateFallback(false);
 
     if (isRecording) {
       setIsRecording(false);
@@ -644,44 +707,42 @@ export default function App() {
           const rec = recordingRef.current;
           recordingRef.current = null;
           const wavBase64 = await rec.stop();
-          transcript = await transcribeRecordedAudio(wavBase64, messages);
+          transcript = await transcribeRecordedAudio(wavBase64);
         }
 
         if (transcript) {
           await handleUserUtterance(transcript, pendingVoiceId);
         } else {
           setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
-          setStatusText('Did not catch anything. Tap mic to try again.');
+          const retryPrompt = speakRetryPrompt();
+          setFallbackNotice(retryPrompt.text);
+          setShowTemplateFallback(true);
+          setStatusText(retryPrompt.text);
         }
-      } catch (err) {
+      } catch {
         setMessages((prev) => prev.filter((m) => m.id !== pendingVoiceId));
-        const msg = err instanceof Error ? err.message : 'Voice input failed';
-        if (msg.toLowerCase().includes('key not set')) {
-          setKeyWarningText(
-            'Key not set — live speech needs a Wispr or Gemini key in .env (or try ▶ Demo).'
-          );
-          setStatusText('Key not set');
-        } else {
-          setKeyWarningText(msg);
-          setStatusText('Ready to listen');
-        }
+        const retryPrompt = getRetrySpokenMessage(selectedLanguages);
+        setFallbackNotice(retryPrompt.text);
+        setShowTemplateFallback(true);
+        setStatusText(retryPrompt.text);
       } finally {
         setIsBusy(false);
       }
       return;
     }
 
-    if (!hasWispr && !hasGemini) {
-      setKeyWarningText(
-        'Key not set — speech and Gemini keys are not configured. Add them in .env or Settings, or tap ▶ Demo.'
-      );
-      setStatusText('Key not set');
+    const useBrowserEngine =
+      (settings.speechEngine === 'browser' ||
+        (settings.speechEngine === 'auto' && !hasGemini)) &&
+      isBrowserSpeechRecognitionSupported();
+
+    if (!useBrowserEngine && !hasGemini) {
+      const retryPrompt = speakRetryPrompt();
+      setFallbackNotice(retryPrompt.text);
+      setShowTemplateFallback(true);
+      setStatusText(retryPrompt.text);
       return;
     }
-
-    const useBrowserEngine =
-      settings.speechEngine === 'browser' &&
-      isBrowserSpeechRecognitionSupported();
 
     try {
       if (useBrowserEngine) {
@@ -691,12 +752,10 @@ export default function App() {
       }
       setIsRecording(true);
       setStatusText('Listening… speak naturally in your language');
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not access microphone';
-      setKeyWarningText(msg);
+    } catch {
+      const retryPrompt = speakRetryPrompt();
+      setFallbackNotice(retryPrompt.text);
+      setShowTemplateFallback(true);
       setStatusText('Microphone unavailable');
     }
   };
@@ -713,8 +772,11 @@ export default function App() {
         baseLetter.slice(0, sel.start) + value + baseLetter.slice(sel.end);
 
       // Optimistically splice spoken fix into the letter and chat log immediately
+      clearLetterEditTimer();
+      const initialLetter = buildLetterWith(initialReplacement);
+      lastCommittedLetterRef.current = initialLetter;
       setCaseState((prev) =>
-        prev ? { ...prev, letter: buildLetterWith(initialReplacement) } : prev
+        prev ? { ...prev, letter: initialLetter } : prev
       );
       setMessages((prev) => [
         ...prev,
@@ -746,7 +808,7 @@ export default function App() {
       try {
         const res = await fetch('/api/gemini', {
           method: 'POST',
-          headers: buildAuthHeaders(),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'voice_edit',
             model: settings.geminiModel,
@@ -775,8 +837,10 @@ export default function App() {
       }
 
       if (finalReplacement !== initialReplacement) {
+        const refinedLetter = buildLetterWith(finalReplacement);
+        lastCommittedLetterRef.current = refinedLetter;
         setCaseState((prev) =>
-          prev ? { ...prev, letter: buildLetterWith(finalReplacement) } : prev
+          prev ? { ...prev, letter: refinedLetter } : prev
         );
       }
 
@@ -803,19 +867,51 @@ export default function App() {
       setStatusText('Letter updated by voice');
     },
     [
-      buildAuthHeaders,
       caseState,
+      clearLetterEditTimer,
       hasGemini,
       settings.geminiModel,
       settings.letterLanguage,
     ]
   );
 
+  const handleManualLetterChange = useCallback(
+    (nextLetter: string) => {
+      setCaseState((prev) => (prev ? { ...prev, letter: nextLetter } : prev));
+      clearLetterEditTimer();
+
+      letterEditTimerRef.current = window.setTimeout(() => {
+        letterEditTimerRef.current = null;
+        if (nextLetter === lastCommittedLetterRef.current) return;
+        lastCommittedLetterRef.current = nextLetter;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createId('edit-letter'),
+            role: 'assistant',
+            text: '✏️ Letter updated',
+            isEditNote: true,
+          },
+          {
+            id: createId('user-letter-sync'),
+            role: 'user',
+            text: `I updated the letter text directly. Keep these changes in all future turns:\n\n${nextLetter}`,
+            hiddenInChat: true,
+            status: 'sent',
+          },
+        ]);
+        setStatusText('Letter updated');
+      }, 1500);
+    },
+    [clearLetterEditTimer]
+  );
+
   const handleToggleVoiceEdit = async (selection: LetterSelection | null) => {
     if (isBusy) return;
     stopSpeaking();
     setIsSpeaking(false);
-    setKeyWarningText(null);
+    setFallbackNotice(null);
+    setShowTemplateFallback(false);
 
     if (isVoiceEditing) {
       setIsVoiceEditing(false);
@@ -835,25 +931,17 @@ export default function App() {
           const rec = recordingRef.current;
           recordingRef.current = null;
           const wavBase64 = await rec.stop();
-          spokenFix = await transcribeRecordedAudio(
-            wavBase64,
-            messages,
-            activeSel
-          );
+          spokenFix = await transcribeRecordedAudio(wavBase64);
         }
 
         if (spokenFix && activeSel) {
           await applyVoiceEdit(spokenFix, activeSel);
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Voice edit failed';
-        if (msg.toLowerCase().includes('key not set')) {
-          setKeyWarningText('Key not set — add a Wispr or Gemini key to voice-edit.');
-          setStatusText('Key not set');
-        } else {
-          setKeyWarningText(msg);
-          setStatusText('Ready to listen');
-        }
+      } catch {
+        const retryPrompt = getRetrySpokenMessage(selectedLanguages);
+        setFallbackNotice(retryPrompt.text);
+        setShowTemplateFallback(false);
+        setStatusText(retryPrompt.text);
       } finally {
         setIsBusy(false);
       }
@@ -861,31 +949,34 @@ export default function App() {
     }
 
     if (!selection) return;
-    if (!hasWispr && !hasGemini) {
-      setKeyWarningText(
-        'Key not set — Wispr or Gemini key is required for live voice edits.'
-      );
-      setStatusText('Key not set');
+    const useBrowserEngine =
+      (settings.speechEngine === 'browser' ||
+        (settings.speechEngine === 'auto' && !hasGemini)) &&
+      isBrowserSpeechRecognitionSupported();
+
+    if (!useBrowserEngine && !hasGemini) {
+      const retryPrompt = speakRetryPrompt();
+      setFallbackNotice(retryPrompt.text);
+      setShowTemplateFallback(false);
+      setStatusText(retryPrompt.text);
       return;
     }
 
     pendingSelectionRef.current = selection;
     try {
-      if (
-        settings.speechEngine === 'browser' &&
-        isBrowserSpeechRecognitionSupported()
-      ) {
+      if (useBrowserEngine) {
         browserRecRef.current = runBrowserSpeechRecognition(selectedLanguages);
       } else {
         recordingRef.current = await startMicRecording();
       }
       setIsVoiceEditing(true);
       setStatusText(`Speak replacement for "${selection.selectedText}"…`);
-    } catch (err) {
+    } catch {
       pendingSelectionRef.current = null;
-      setKeyWarningText(
-        err instanceof Error ? err.message : 'Could not start microphone'
-      );
+      const retryPrompt = speakRetryPrompt();
+      setFallbackNotice(retryPrompt.text);
+      setShowTemplateFallback(false);
+      setStatusText('Microphone unavailable');
     }
   };
 
@@ -901,6 +992,9 @@ export default function App() {
 
   const handleNewArzi = () => {
     clearDemoTimers();
+    clearLetterEditTimer();
+    lastCommittedLetterRef.current = '';
+    lastUserStatementRef.current = '';
     recordingRef.current?.cancel();
     recordingRef.current = null;
     browserRecRef.current?.stop();
@@ -912,21 +1006,25 @@ export default function App() {
     setIsBusy(false);
     setIsSpeaking(false);
     setIsDemoRunning(false);
+    setHasDemoSession(false);
     setMessages([]);
     setCaseState(null);
-    setConversationId(createId('conv'));
-    setKeyWarningText(null);
+    setFallbackNotice(null);
+    setShowTemplateFallback(false);
     setStatusText('Ready to listen');
   };
 
   const handleRunDemo = () => {
     clearDemoTimers();
+    clearLetterEditTimer();
     stopSpeaking();
-    setKeyWarningText(null);
+    setFallbackNotice(null);
+    setShowTemplateFallback(false);
     setIsRecording(false);
     setIsVoiceEditing(false);
     setIsBusy(false);
     setIsDemoRunning(true);
+    setHasDemoSession(true);
     setSelectedLanguages(['hi', 'en']);
 
     const turn1Id = createId('demo-u1');
@@ -939,6 +1037,7 @@ export default function App() {
         fadeFillers: false,
       },
     ]);
+    lastCommittedLetterRef.current = DEMO_CASE_PARTIAL.letter;
     setCaseState(DEMO_CASE_PARTIAL);
     setStatusText('Demo: Cleaning spoken fillers and identifying office…');
 
@@ -969,7 +1068,7 @@ export default function App() {
         },
       ]);
       setStatusText('Demo: Arzi asks only for missing Pension ID & month…');
-      speakIfEnabled(DEMO_ARZI_QUESTION, 'hi-IN');
+      speakIfEnabled(DEMO_ARZI_QUESTION, 'hi-IN', 'demo-question');
     }, 2400);
 
     const t3 = window.setTimeout(() => {
@@ -985,6 +1084,8 @@ export default function App() {
     }, 5200);
 
     const t4 = window.setTimeout(() => {
+      clearLetterEditTimer();
+      lastCommittedLetterRef.current = DEMO_CASE_READY.letter;
       setCaseState(DEMO_CASE_READY);
       setMessages((prev) => [
         ...prev,
@@ -997,7 +1098,7 @@ export default function App() {
       ]);
       setStatusText('Demo complete — Letter is READY TO SIGN');
       setIsDemoRunning(false);
-      speakIfEnabled(DEMO_ARZI_FINAL_REPLY, 'hi-IN');
+      speakIfEnabled(DEMO_ARZI_FINAL_REPLY, 'hi-IN', 'demo-final');
     }, 7000);
 
     demoTimersRef.current = [t1, t1Remove, t2, t3, t4];
@@ -1008,8 +1109,207 @@ export default function App() {
     const textToSpeak = caseState.summary_spoken || caseState.letter;
     const lang = caseState.reply_language || 'hi-IN';
     setIsSpeaking(true);
-    speakText(textToSpeak, lang, () => setIsSpeaking(false));
+    speakWithGemini({
+      text: textToSpeak,
+      lang,
+      cacheKey: `letter:${caseState.doc_type}:${caseState.authority}`,
+      useGemini: hasGemini,
+      onEnd: () => setIsSpeaking(false),
+    });
   };
+
+  const handleRecordSubmitted = useCallback(() => {
+    if (!caseState || !caseState.letter.trim()) return;
+    setApplications((prev) => {
+      const { list } = upsertSubmittedApplication(
+        prev,
+        caseState,
+        hasDemoSession
+      );
+      saveApplications(list);
+      return list;
+    });
+    setStatusText('Saved to My applications (Submitted)');
+  }, [caseState, hasDemoSession]);
+
+  const handleOpenApplication = useCallback(
+    (app: SavedApplication) => {
+      clearDemoTimers();
+      clearLetterEditTimer();
+      stopSpeaking();
+      setIsSpeaking(false);
+      setIsDemoRunning(false);
+      setApplicationsOpen(false);
+
+      const loadedCase: CaseState = {
+        doc_type: app.doc_type,
+        authority: app.authority,
+        fields: app.fields,
+        missing: [],
+        ready: true,
+        letter: app.letter,
+        summary_spoken: app.summary_spoken,
+        reply_language: app.reply_language || 'hi-IN',
+      };
+      lastCommittedLetterRef.current = loadedCase.letter;
+      setCaseState(loadedCase);
+      setMessages([
+        {
+          id: createId('arzi-load'),
+          role: 'assistant',
+          text: `Opened your saved application to ${app.authority} (${app.dateLabel}). You can listen to it, edit it by voice, or download it again.`,
+          language: loadedCase.reply_language,
+          status: 'sent',
+        },
+      ]);
+      setStatusText('Loaded saved application');
+      scrollToWorkspace();
+    },
+    [clearDemoTimers, clearLetterEditTimer]
+  );
+
+  const handleDeleteApplication = useCallback((id: string) => {
+    setApplications((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      saveApplications(next);
+      return next;
+    });
+  }, []);
+
+  const handleSimulateThirtyDays = useCallback(() => {
+    setApplications((prev) => {
+      const next = simulateThirtyDaysElapsed(prev);
+      saveApplications(next);
+      return next;
+    });
+  }, []);
+
+  const handleStartFollowUp = useCallback(
+    async (app: SavedApplication) => {
+      clearDemoTimers();
+      clearLetterEditTimer();
+      stopSpeaking();
+      setIsSpeaking(false);
+      setIsDemoRunning(false);
+      setApplicationsOpen(false);
+      setFallbackNotice(null);
+      setShowTemplateFallback(false);
+      scrollToWorkspace();
+
+      const todayDate = formatIndianDate(new Date());
+      setApplications((prev) => {
+        const next = prev.map((item) =>
+          item.id === app.id
+            ? {
+                ...item,
+                status: 'Follow-up drafted' as const,
+                followUpStage: (item.followUpStage || 0) + 1,
+              }
+            : item
+        );
+        saveApplications(next);
+        return next;
+      });
+
+      if (!hasGemini) {
+        const offline = buildOfflineFollowUp(app, todayDate);
+        lastCommittedLetterRef.current = offline.caseState.letter;
+        setCaseState(offline.caseState);
+        const replyId = createId('arzi-followup');
+        setMessages([
+          {
+            id: createId('user-followup'),
+            role: 'user',
+            text: offline.userText,
+            status: 'sent',
+          },
+          {
+            id: replyId,
+            role: 'assistant',
+            text: offline.assistantReply,
+            language: offline.caseState.reply_language,
+            status: 'sent',
+          },
+        ]);
+        setStatusText('Follow-up letter ready to sign');
+        speakIfEnabled(
+          offline.assistantReply,
+          offline.caseState.reply_language,
+          replyId
+        );
+        return;
+      }
+
+      const seedCase: CaseState = {
+        doc_type: app.doc_type,
+        authority: app.authority,
+        fields: app.fields,
+        missing: [],
+        ready: false,
+        letter: app.letter,
+        summary_spoken: app.summary_spoken,
+        reply_language: app.reply_language || 'hi-IN',
+      };
+      const userId = createId('user-followup');
+      const pendingAssistantId = createId('arzi-followup-pending');
+      const userPrompt = buildFollowUpUserPrompt(app, todayDate);
+      const userMsg: ChatMessage = {
+        id: userId,
+        role: 'user',
+        text: userPrompt,
+        status: 'sending',
+      };
+      const optimisticAssistant: ChatMessage = {
+        id: pendingAssistantId,
+        role: 'assistant',
+        text:
+          app.doc_type === 'rti_application'
+            ? 'Drafting your RTI First Appeal under Section 19(1)…'
+            : 'Drafting your reminder letter to the next higher officer…',
+        isOptimistic: true,
+        status: 'sending',
+      };
+
+      setCaseState(seedCase);
+      setMessages([userMsg, optimisticAssistant]);
+      setIsBusy(true);
+
+      try {
+        await runGeminiThink(userMsg, [], seedCase, pendingAssistantId, true);
+      } catch {
+        // Fall back seamlessly to local template if live Gemini call fails
+        const offline = buildOfflineFollowUp(app, todayDate);
+        lastCommittedLetterRef.current = offline.caseState.letter;
+        setCaseState(offline.caseState);
+        const replyId = createId('arzi-followup-fallback');
+        setMessages([
+          { ...userMsg, isOptimistic: false, status: 'sent' },
+          {
+            id: replyId,
+            role: 'assistant',
+            text: offline.assistantReply,
+            language: offline.caseState.reply_language,
+            status: 'sent',
+          },
+        ]);
+        setStatusText('Follow-up letter ready to sign');
+        speakIfEnabled(
+          offline.assistantReply,
+          offline.caseState.reply_language,
+          replyId
+        );
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [
+      clearDemoTimers,
+      clearLetterEditTimer,
+      hasGemini,
+      runGeminiThink,
+      speakIfEnabled,
+    ]
+  );
 
   const handleSaveSettings = (next: AppSettings) => {
     setSettings(next);
@@ -1021,11 +1321,15 @@ export default function App() {
       <Header
         activeEngineLabel={activeEngineLabel}
         isDemoRunning={isDemoRunning}
-        missingGemini={healthLoaded && !hasGemini}
-        missingWispr={healthLoaded && !hasWispr}
+        applicationsCount={applications.length}
+        canInstallPwa={isInstallable}
         onRunDemo={handleRunDemo}
         onNewArzi={handleNewArzi}
+        onOpenApplications={() => setApplicationsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onInstallPwa={() => {
+          void installPwa();
+        }}
       />
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 sm:py-6">
@@ -1050,10 +1354,12 @@ export default function App() {
               isBusy={isBusy}
               isSpeaking={isSpeaking}
               statusText={statusText}
-              keyWarningText={keyWarningText}
+              fallbackNotice={fallbackNotice}
+              showTemplateFallback={showTemplateFallback}
               onToggleMic={handleToggleMic}
               onSendText={handleUserUtterance}
               onRetryMessage={handleRetryMessage}
+              onUseTemplateFallback={handleUseTemplateFallback}
               onStopSpeaking={() => {
                 stopSpeaking();
                 setIsSpeaking(false);
@@ -1070,16 +1376,15 @@ export default function App() {
               letter={caseState?.letter || ''}
               summarySpoken={caseState?.summary_spoken || ''}
               replyLanguage={caseState?.reply_language || 'hi-IN'}
+              letterSource={caseState?.letterSource}
+              isReady={Boolean(caseState?.ready)}
               isVoiceEditing={isVoiceEditing}
               isRefiningEdit={isRefiningEdit}
               isBusy={isBusy}
-              onChangeLetter={(nextLetter) =>
-                setCaseState((prev) =>
-                  prev ? { ...prev, letter: nextLetter } : prev
-                )
-              }
+              onChangeLetter={handleManualLetterChange}
               onReadAloud={handleReadLetterAloud}
               onToggleVoiceEdit={handleToggleVoiceEdit}
+              onRecordSubmitted={handleRecordSubmitted}
             />
           </div>
         </div>
@@ -1092,6 +1397,20 @@ export default function App() {
           }}
         />
       </main>
+
+      <ApplicationsDrawer
+        open={applicationsOpen}
+        applications={applications}
+        isDemoMode={hasDemoSession}
+        isBusy={isBusy}
+        onClose={() => setApplicationsOpen(false)}
+        onOpenApplication={handleOpenApplication}
+        onStartFollowUp={(app) => {
+          void handleStartFollowUp(app);
+        }}
+        onDeleteApplication={handleDeleteApplication}
+        onSimulateThirtyDays={handleSimulateThirtyDays}
+      />
 
       <SettingsModal
         open={settingsOpen}

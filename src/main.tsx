@@ -10,3 +10,15 @@ const isSelfTest =
 createRoot(document.getElementById('root')!).render(
   isSelfTest ? <SelfTestRunner /> : <App />
 );
+
+if (
+  !isSelfTest &&
+  typeof window !== 'undefined' &&
+  'serviceWorker' in navigator
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Ignore SW registration errors in restricted/embedded contexts
+    });
+  });
+}

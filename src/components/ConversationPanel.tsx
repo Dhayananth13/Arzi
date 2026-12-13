@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Square, Send, Volume2, RotateCcw } from 'lucide-react';
+import { Mic, Square, Send, Volume2, RotateCcw, FileText } from 'lucide-react';
 import {
   ChatMessage,
+  DocType,
   LANGUAGE_OPTIONS,
   LanguageCode,
 } from '../types';
+import { TEMPLATE_FALLBACK_OPTIONS } from '../utils/templates';
 
 interface ConversationPanelProps {
   selectedLanguages: LanguageCode[];
@@ -14,10 +16,12 @@ interface ConversationPanelProps {
   isBusy: boolean;
   isSpeaking: boolean;
   statusText: string;
-  keyWarningText: string | null;
+  fallbackNotice: string | null;
+  showTemplateFallback?: boolean;
   onToggleMic: () => void;
   onSendText: (text: string) => void;
   onRetryMessage?: (msg: ChatMessage) => void;
+  onUseTemplateFallback?: (docType?: DocType) => void;
   onStopSpeaking: () => void;
 }
 
@@ -29,29 +33,75 @@ export function ConversationPanel({
   isBusy,
   isSpeaking,
   statusText,
-  keyWarningText,
+  fallbackNotice,
+  showTemplateFallback = false,
   onToggleMic,
   onSendText,
   onRetryMessage,
+  onUseTemplateFallback,
   onStopSpeaking,
 }: ConversationPanelProps) {
   const [typedInput, setTypedInput] = useState('');
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastFocusedReplyIdRef = useRef<string | null>(null);
   const selectedLanguageSet = useMemo(
     () => new Set(selectedLanguages),
     [selectedLanguages]
   );
 
+  const visibleMessages = useMemo(
+    () => messages.filter((m) => !m.hiddenInChat),
+    [messages]
+  );
+
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, isBusy]);
+  }, [visibleMessages, isBusy]);
+
+  // Auto-grow Flow-ready textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 84), 200)}px`;
+  }, [typedInput]);
+
+  // Auto-focus Flow-ready textarea after each completed Arzi reply
+  useEffect(() => {
+    if (isRecording || isBusy) return;
+    const latestAssistant = [...visibleMessages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && !m.isEditNote && !m.isOptimistic);
+
+    if (
+      latestAssistant &&
+      latestAssistant.id !== lastFocusedReplyIdRef.current
+    ) {
+      lastFocusedReplyIdRef.current = latestAssistant.id;
+      if (typeof document !== 'undefined' && !document.querySelector('[role="dialog"]')) {
+        textareaRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [visibleMessages, isRecording, isBusy]);
+
+  const submitMessage = () => {
+    const trimmed = typedInput.trim();
+    if (!trimmed || isBusy || isRecording) return;
+    setTypedInput('');
+    onSendText(trimmed);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = typedInput.trim();
-    if (!trimmed || isBusy) return;
-    setTypedInput('');
-    onSendText(trimmed);
+    submitMessage();
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      submitMessage();
+    }
   };
 
   return (
@@ -105,7 +155,7 @@ export function ConversationPanel({
 
       {/* Chat Thread */}
       <div className="flex min-h-[160px] max-h-[260px] flex-1 flex-col gap-3.5 overflow-y-auto p-4 sm:min-h-[240px] sm:max-h-[420px] sm:p-5">
-        {messages.length === 0 ? (
+        {visibleMessages.length === 0 ? (
           <div className="my-auto rounded-2xl border-2 border-dashed border-[#1d2a4d]/15 bg-[#f6f1e7]/60 p-5 text-center sm:p-6">
             <p className="text-lg font-bold text-[#1d2a4d]">
               अपनी समस्या बोलकर बताएं
@@ -118,7 +168,7 @@ export function ConversationPanel({
             </p>
           </div>
         ) : (
-          messages.map((msg) => {
+          visibleMessages.map((msg) => {
             if (msg.isEditNote) {
               return (
                 <div
@@ -246,37 +296,73 @@ export function ConversationPanel({
             </p>
           </div>
 
-          {keyWarningText && (
+          {fallbackNotice && (
             <div
               role="alert"
-              className="w-full rounded-xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-center text-sm font-semibold text-amber-950"
+              className="w-full rounded-xl border border-[#1d2a4d]/20 bg-[#fffdf8] px-3.5 py-3 text-center text-sm text-[#1d2a4d] shadow-xs"
             >
-              {keyWarningText}
+              <p className="font-semibold">{fallbackNotice}</p>
+              {showTemplateFallback && onUseTemplateFallback && (
+                <div className="mt-2.5 flex flex-col items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="use-template-fallback-btn"
+                    onClick={() => onUseTemplateFallback()}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#1d2a4d] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#141e38]"
+                  >
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                    <span>Use a ready letter template</span>
+                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {TEMPLATE_FALLBACK_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.docType}
+                        type="button"
+                        onClick={() => onUseTemplateFallback(opt.docType)}
+                        className="min-h-[36px] rounded-lg border border-[#1d2a4d]/20 bg-[#f6f1e7] px-2.5 py-1 text-xs font-semibold text-[#1d2a4d] hover:border-[#1d2a4d]/50"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Small Type Instead Box */}
-          <form onSubmit={handleSubmit} className="mt-1 flex w-full items-center gap-2">
-            <label htmlFor="type-instead-input" className="sr-only">
-              Type instead
-            </label>
-            <input
-              id="type-instead-input"
-              type="text"
-              value={typedInput}
-              onChange={(e) => setTypedInput(e.target.value)}
-              disabled={isBusy || isRecording}
-              placeholder="Type instead / यहाँ लिखें..."
-              className="min-h-[44px] flex-1 rounded-xl border border-[#1d2a4d]/25 bg-white px-3.5 py-2 text-sm text-[#1d2a4d] placeholder:text-[#1d2a4d]/45 focus:border-[#1d2a4d] focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!typedInput.trim() || isBusy || isRecording}
-              aria-label="Send message"
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[#1d2a4d] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#141e38] disabled:cursor-not-allowed disabled:opacity-40"
+          {/* Flow-ready dictation & typing box */}
+          <form onSubmit={handleSubmit} className="mt-2 w-full">
+            <label
+              htmlFor="flow-input"
+              className="mb-1.5 block text-left text-xs font-bold uppercase tracking-wider text-[#1d2a4d]"
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
-            </button>
+              Speak with Wispr Flow, or type
+            </label>
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                id="flow-input"
+                data-testid="flow-input"
+                rows={3}
+                value={typedInput}
+                onChange={(e) => setTypedInput(e.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+                disabled={isBusy || isRecording}
+                placeholder="Hold your Wispr Flow shortcut and speak, or type here…"
+                className="min-h-[84px] max-h-[200px] flex-1 resize-none overflow-y-auto rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-3.5 py-2.5 text-base leading-relaxed text-[#1d2a4d] placeholder:text-[#1d2a4d]/45 focus:border-[#1d2a4d] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!typedInput.trim() || isBusy || isRecording}
+                aria-label="Send message"
+                className="inline-flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-xl bg-[#1d2a4d] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#141e38] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Send className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-left text-xs text-[#1d2a4d]/70">
+              Have Wispr Flow installed? Hold your Flow shortcut and speak — it writes clean text here.
+            </p>
           </form>
         </div>
       </div>

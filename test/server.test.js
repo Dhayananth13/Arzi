@@ -102,33 +102,25 @@ test('Server smoke tests with no keys (port 3901)', async (t) => {
     assert.ok(html.includes('<title>Arzi'), 'HTML must include <title>Arzi');
   });
 
-  await t.test('GET /api/health returns { wispr: false, gemini: false }', async () => {
+  await t.test('GET /api/health returns { gemini: false, model }', async () => {
     const res = await fetch('http://127.0.0.1:3901/api/health');
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { wispr: false, gemini: false });
+    assert.deepEqual(body, { gemini: false, model: 'gemini-4-hydrogen' });
   });
 
-  await t.test('POST /api/gemini with {} returns 400 key not set', async () => {
+  await t.test('POST /api/gemini ignores client x-gemini-key and returns 400 key not set when env unset', async () => {
     const res = await fetch('http://127.0.0.1:3901/api/gemini', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-gemini-key': 'user-supplied-key-must-be-ignored',
+      },
       body: '{}',
     });
     assert.equal(res.status, 400);
     const body = await res.json();
     assert.deepEqual(body, { error: 'key not set', key: 'GEMINI_API_KEY' });
-  });
-
-  await t.test('POST /api/wispr with {} returns 400 key not set', async () => {
-    const res = await fetch('http://127.0.0.1:3901/api/wispr', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    assert.equal(res.status, 400);
-    const body = await res.json();
-    assert.deepEqual(body, { error: 'key not set', key: 'WISPR_API_KEY' });
   });
 
   await t.test('GET /api/assets-manifest returns cached asset map', async () => {
@@ -143,6 +135,56 @@ test('Server smoke tests with no keys (port 3901)', async (t) => {
     assert.equal(body.assets['/assets/aistudio/hero-loop_afa60754.mp4'], 'video/mp4');
   });
 
+  await t.test('POST /api/tts with {} returns 400 key not set', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'नमस्ते', language: 'hi-IN' }),
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.deepEqual(body, { error: 'key not set', key: 'GEMINI_API_KEY' });
+  });
+
+  await t.test('GET /api/system-prompt includes Section 19(1) RTI First Appeal rule', async () => {
+    const res = await fetch('http://127.0.0.1:3901/api/system-prompt');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.systemPrompt.includes('Section 19(1)'), 'Missing Section 19(1) RTI First Appeal rule');
+    assert.ok(body.systemPrompt.includes('First Appellate Authority'), 'Missing First Appellate Authority rule');
+  });
+
+  await t.test('PWA manifest, service worker, and icons are served cleanly', async () => {
+    const manifestRes = await fetch('http://127.0.0.1:3901/manifest.webmanifest');
+    assert.equal(manifestRes.status, 200);
+    const manifest = await manifestRes.json();
+    assert.equal(manifest.name, 'Arzi');
+    assert.equal(manifest.theme_color, '#F54D34');
+    assert.equal(manifest.display, 'standalone');
+    assert.ok(
+      manifest.icons.some((i) => i.sizes === '192x192' && i.purpose === 'any'),
+      'Manifest must include 192x192 icon'
+    );
+    assert.ok(
+      manifest.icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'),
+      'Manifest must include 512x512 maskable icon'
+    );
+
+    const swRes = await fetch('http://127.0.0.1:3901/sw.js');
+    assert.equal(swRes.status, 200);
+    assert.ok((swRes.headers.get('cache-control') || '').includes('no-cache'));
+    const swText = await swRes.text();
+    assert.ok(swText.includes('arzi-shell-'));
+
+    const iconRes = await fetch('http://127.0.0.1:3901/pwa-192x192.png');
+    assert.equal(iconRes.status, 200);
+    const iconBytes = new Uint8Array(await iconRes.arrayBuffer());
+    assert.equal(iconBytes[0], 137);
+    assert.equal(iconBytes[1], 80); // 'P'
+    assert.equal(iconBytes[2], 78); // 'N'
+    assert.equal(iconBytes[3], 71); // 'G'
+  });
+
   await t.test('Unknown API route returns 404', async () => {
     const res = await fetch('http://127.0.0.1:3901/api/does-not-exist');
     assert.equal(res.status, 404);
@@ -152,13 +194,15 @@ test('Server smoke tests with no keys (port 3901)', async (t) => {
 test('Placeholder "your-" keys count as not set (port 3902)', async (t) => {
   const server = await startServer(3902, {
     GEMINI_API_KEY: 'your-gemini-api-key',
-    WISPR_API_KEY: 'your-wispr-flow-api-key',
   });
   t.after(() => stopServer(server));
 
   const healthRes = await fetch('http://127.0.0.1:3902/api/health');
   assert.equal(healthRes.status, 200);
-  assert.deepEqual(await healthRes.json(), { wispr: false, gemini: false });
+  assert.deepEqual(await healthRes.json(), {
+    gemini: false,
+    model: 'gemini-4-hydrogen',
+  });
 
   const geminiRes = await fetch('http://127.0.0.1:3902/api/gemini', {
     method: 'POST',
@@ -171,15 +215,15 @@ test('Placeholder "your-" keys count as not set (port 3902)', async (t) => {
     key: 'GEMINI_API_KEY',
   });
 
-  const wisprRes = await fetch('http://127.0.0.1:3902/api/wispr', {
+  const ttsRes = await fetch('http://127.0.0.1:3902/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify({ text: 'Hello', language: 'en-IN' }),
   });
-  assert.equal(wisprRes.status, 400);
-  assert.deepEqual(await wisprRes.json(), {
+  assert.equal(ttsRes.status, 400);
+  assert.deepEqual(await ttsRes.json(), {
     error: 'key not set',
-    key: 'WISPR_API_KEY',
+    key: 'GEMINI_API_KEY',
   });
 });
 

@@ -1,125 +1,32 @@
-# Wispr Flow Integration
+# Built by Voice with Wispr Flow
 
-## Why Wispr Flow fits Arzi
-
-Indian citizens speaking about civic grievances rarely speak in clean, single-language prose. A pensioner or farmer in Bihar or Tamil Nadu naturally pauses (`"उम्म"`), corrects themselves mid-sentence (`"तीन महीने से… नहीं नहीं, चार महीने से"`), and mixes English administrative abbreviations (`BDO`, `SDM`, `PIO`, `RTI`, `MGNREGA`) with local village and block names.
-
-Wispr Flow turns that messy, multilingual audio into clean, punctuated text that preserves the speaker's final correction while stripping hesitation fillers—and formats inline edits to match the surrounding letter.
+Wispr Flow is designed as a system-wide voice dictation layer across Mac, Windows, iPhone, and Android — not a server-side API. Arzi does not call any Wispr API or require a `WISPR_API_KEY`. Instead, Wispr Flow powers **how Arzi was built** and **how helpers operate Arzi hands-free**.
 
 ---
 
-## The request
+## 1. How we built Arzi by voice
 
-The browser sends recorded 16 kHz mono 16-bit PCM WAV audio to `POST /api/wispr`. `server.js` attaches `Authorization: Bearer ${WISPR_API_KEY}` and forwards the payload to:
+The entire Arzi product was created by speaking to our engineering tools with Wispr Flow instead of typing:
 
-```text
-POST https://platform-api.wisprflow.ai/api/v1/dash/api
-Authorization: Bearer <WISPR_API_KEY>
-Content-Type: application/json
-```
-
-### Example JSON body (voice-edit turn)
-
-```json
-{
-  "audio": "<base64-encoded 16kHz mono 16-bit PCM WAV>",
-  "language": ["hi", "en"],
-  "context": {
-    "app": {
-      "name": "Arzi",
-      "type": "other"
-    },
-    "dictionary_context": [
-      "RTI",
-      "PIO",
-      "BDO",
-      "SDM",
-      "Tehsildar",
-      "Collector",
-      "Gram Panchayat",
-      "Aadhaar",
-      "MGNREGA",
-      "PM-KISAN",
-      "CPGRAMS",
-      "Ramprasad Yadav",
-      "Lachhwar",
-      "Thawe",
-      "Gopalganj",
-      "BH-GPL-48213",
-      "District Social Welfare Officer"
-    ],
-    "conversation": {
-      "id": "conv-1796020140000-k8f2a",
-      "participants": ["Citizen", "Arzi"],
-      "messages": [
-        {
-          "role": "user",
-          "content": "मेरा नाम रामप्रसाद यादव है। गोपालगंज के थावे ब्लॉक के लछवार गाँव से हूँ।"
-        },
-        {
-          "role": "assistant",
-          "content": "आपका पेंशन आईडी क्या है और पिछली बार पेंशन किस महीने में आई थी?"
-        }
-      ]
-    },
-    "user_first_name": "Ramprasad",
-    "user_last_name": "Yadav",
-    "content_text": "To,\nThe District Social Welfare Officer,\nGopalganj, Bihar...",
-    "textbox_contents": {
-      "before_text": "Subject: Complaint regarding non-receipt of Old-Age Pension for the past ",
-      "selected_text": "four months",
-      "after_text": ".\n\nRespected Sir/Madam..."
-    }
-  }
-}
-```
+- **Prompts and system instructions:** Arzi's civic safety rules, RTI Act Section 6(1) guidelines, and standard Indian application formatting instructions were dictated in mixed English, Hindi, and Tamil.
+- **Code and UI iteration:** Component refactors, accessibility fixes, and copy edits were spoken directly into our coding tools via Flow.
+- **Product inspiration:** Flow's signature strengths — removing hesitation fillers, preserving mid-sentence self-corrections, and spelling local names accurately — inspired Arzi's own voice-first petition loop.
 
 ---
 
-## Field-by-field mapping
+## 2. Flow-ready experience for helpers
 
-| Field | When sent | Built by | Why |
-| --- | --- | --- | --- |
-| `audio` | Every Wispr transcription call | `startMicRecording()` + `blobTo16kMonoWavBase64()` (`src/utils/audio.ts`) + `encodePcm16Wav()` (`src/utils/wav.js`) | Wispr Flow requires 16 kHz mono 16-bit PCM WAV audio. |
-| `language` | Every Wispr call | `selectedLanguages` state (`src/App.tsx`) | Passes the user's active multi-select chips (e.g. `["hi", "en"]`). |
-| `context.app` | Every Wispr call | `buildWisprContext()` (`src/App.tsx`) | Identifies `{ name: "Arzi", type: "other" }`. |
-| `context.dictionary_context` | Every Wispr call | `buildDictionaryContext()` (`src/utils/speech.ts`) | Seeds 11 Indian civic terms (`CORE_DICTIONARY_TERMS`) plus short names, places, and IDs collected so far, skipping dates and sentences. |
-| `context.conversation` | Every Wispr call | `buildWisprContext()` (`src/App.tsx`) | Sends `{ id, participants: ["Citizen", "Arzi"], messages }` capped at the last 8 `user`/`assistant` turns. |
-| `context.user_first_name` / `user_last_name` | Once citizen's name is known | `extractUserName()` (`src/utils/speech.ts`) | Keeps the applicant's name accurately spelled across follow-up turns. |
-| `context.content_text` | Once a draft letter exists | `buildWisprContext()` (`src/App.tsx`) | Shares the full current petition text for context. |
-| `context.textbox_contents` | During **Fix selected text by voice** | `LetterCard.tsx` selection + `buildWisprContext()` (`src/App.tsx`) | Sends up to 600 chars `before_text`, `selected_text`, and up to 600 chars `after_text`. |
+Common Service Centre (CSC) operators, rural volunteers, and family members who already have Wispr Flow installed on **Mac, Windows, iPhone, or Android** can run Arzi end-to-end with Flow dictation:
+
+1. **Auto-focusing Flow-ready input (`ConversationPanel.tsx`):** After every Arzi reply, focus automatically returns to the large, auto-growing **"Speak with Wispr Flow, or type"** textarea. Hold your Flow shortcut, speak naturally, and press `Enter` to send (`Shift+Enter` adds a new line).
+2. **Editable finished letters (`LetterCard.tsx`):** As soon as a case reaches `READY TO SIGN`, the formal letter opens as an editable textarea so helpers can click anywhere and dictate edits with Wispr Flow.
+3. **Automatic history sync (`App.tsx`):** Edits made by typing or Flow dictation are debounced for `1.5 s`, logged in chat as `"✏️ Letter updated"`, and appended to the conversation history sent to Gemini so subsequent turns keep every manual or dictated change.
 
 ---
 
-## Voice-edit flow (4 steps)
+## 3. Built-in speech for citizens without Flow
 
-1. **Select**: The user highlights words in `LetterCard.tsx` (or taps any `[placeholder]` chip), which computes `{ start, end, selectedText, beforeText, afterText }`.
-2. **Transcribe in place**: Tapping **🎙 Fix selected text by voice** records audio and calls `POST /api/wispr` with `context.textbox_contents`, returning text formatted for that exact cursor slot.
-3. **Match letter tone**: `applyVoiceEdit()` calls `POST /api/gemini` (`mode: "voice_edit"`) to match the letter's language (`English`, `Hindi`, or speaker's language) and formal style.
-4. **Splice and remember**: Only `[start..end]` is replaced; a `"✏️ old → new"` note and edit turn are appended to `messages` so future Gemini turns keep the user's correction.
+Citizens on affordable phones who do not have Wispr Flow installed simply tap Arzi's big red microphone button:
 
----
-
-## Fallbacks
-
-Handled in `transcribeRecordedAudio()` (`src/App.tsx`):
-1. **Wispr Flow** (`POST /api/wispr`) when `WISPR_API_KEY` is configured.
-2. **Gemini Audio Transcription** (`POST /api/gemini`, `mode: "transcribe"`) if Wispr is unset or errors.
-3. **Browser `SpeechRecognition`** (`runBrowserSpeechRecognition()` in `src/utils/speech.ts`) when selected in Settings or when no API keys are present.
-
----
-
-## How to get access
-
-Wispr Flow API access is approval-based at [platform.wisprflow.ai](https://platform.wisprflow.ai). Once approved, place your key in `.env`:
-
-```bash
-WISPR_API_KEY=your-real-key
-```
-
----
-
-## Next steps
-
-- Upgrade turn-based WAV upload to **Wispr WebSocket streaming** for live word-by-word feedback on screen.
-- Load **per-district dictionaries** (block names, gram panchayats, and local welfare office designations) dynamically based on the citizen's district.
+1. **Primary (`Speech: Gemini`):** Browser audio is resampled to 16 kHz mono 16-bit PCM WAV (`src/utils/audio.ts` + `src/utils/wav.js`) and transcribed via `POST /api/gemini` (`mode: "transcribe"`, `gemini-3.5-transcribe`), enriched with the case card's **"Names Arzi will spell right"** vocabulary hints (`buildDictionaryContext` in `src/utils/speech.ts`).
+2. **Fallback (`Speech: Browser`):** When `GEMINI_API_KEY` is unset (or when `Browser SpeechRecognition` is selected in Settings), Arzi falls back cleanly to the browser's built-in `SpeechRecognition` API.

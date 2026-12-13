@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Arzi",
+  "short_name": "Arzi",
+  "description": "Speak your civic or public service problem in any Indian language. Arzi writes a formal government application, reads it back, and lets you fix or share it by voice.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#F54D34",
+  "background_color": "#f6f1e7",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

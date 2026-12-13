@@ -6,10 +6,10 @@
 
 **[▶ Try Arzi live](https://arzi-voice-petition-writer.ai.studio)** · [Demo video](https://www.youtube.com/watch?v=bq0oWM2jVps)
 
-A voice-first civic petition writer for India that turns spoken problems in any Indian language into formal government applications, reads them back, and lets citizens fix any line by voice.
+A voice-first civic petition writer for India that turns spoken problems in any Indian language into formal government applications, reads them back, and lets citizens and helpers fix any line by voice.
 
 ![Voice-first](https://img.shields.io/badge/voice--first-b3261e?style=flat-square)
-![Speech: Wispr Flow](https://img.shields.io/badge/speech-Wispr%20Flow-1d2a4d?style=flat-square)
+![Built with Wispr Flow](https://img.shields.io/badge/built%20with-Wispr%20Flow-1d2a4d?style=flat-square)
 ![AI: Gemini](https://img.shields.io/badge/AI-Gemini-1d2a4d?style=flat-square)
 ![Docker Compose Up](https://img.shields.io/badge/docker-compose%20up-2f6b3a?style=flat-square)
 ![Node 20](https://img.shields.io/badge/node-20-2f6b3a?style=flat-square)
@@ -17,7 +17,7 @@ A voice-first civic petition writer for India that turns spoken problems in any 
 
 **India Runs on Voice · Scaler × Wispr Flow hackathon · Track: Civic services**
 
-[The problem](#-the-problem) · [How it works](#-how-it-works) · [Wispr Flow](#%EF%B8%8F-built-around-wispr-flow) · [Quick start](#-quick-start) · [Demo](#-demo) · [Testing](#-testing)
+[The problem](#-the-problem) · [How it works](#-how-it-works) · [Wispr Flow](#%EF%B8%8F-built-by-voice-with-wispr-flow) · [Quick start](#-quick-start) · [Demo](#-demo) · [Testing](#-testing)
 
 <br />
 
@@ -48,9 +48,9 @@ These numbers only count citizens who managed to file. They leave out everyone s
 
 Arzi removes the blank page in three steps:
 
-1. **Speak**: Tap the big red mic button and explain the problem in Hindi, English, Tamil, Bengali, Telugu, Marathi, or mixed Hinglish.
+1. **Speak**: Tap the big red mic button (or dictate directly with Wispr Flow) and explain the problem in Hindi, English, Tamil, Bengali, Telugu, Marathi, or mixed Hinglish.
 2. **Answer**: Arzi extracts what it already knows, picks the document type and government office, and asks at most two short voice questions for missing essentials (such as a scheme ID or date).
-3. **Sign**: Arzi writes the formal letter in standard Indian application format, reads a plain-language summary aloud, and lets the citizen download a printable PDF, share via WhatsApp, or fix any highlighted words by voice.
+3. **Sign**: Arzi writes the formal letter in standard Indian application format, opens it for direct editing or Flow dictation, reads a plain-language summary aloud, and lets the citizen download a printable PDF, share via WhatsApp, or fix any highlighted words by voice.
 
 **Why voice comes first:** The target users cannot read or type formal petitions. Putting a keyboard form in front of them brings back the exact barrier Arzi exists to remove. Without voice, there is no product.
 
@@ -61,15 +61,16 @@ Arzi removes the blank page in three steps:
 | | Feature | Why it matters |
 | --- | --- | --- |
 | 🗣️ | **Any Indian language (mixed is fine)** | Multi-select chips for Hindi, English, Tamil, Bengali, Telugu, and Marathi let speakers switch languages mid-sentence. |
-| 🧹 | **Messy speech becomes clean text** | Wispr Flow strips hesitation fillers (`"उम्म"`, `"नहीं नहीं"`) and preserves self-corrections, local village names, and scheme IDs. |
+| 🎙️ | **Gemini transcription + Browser fallback** | Arzi's built-in mic transcribes 16 kHz WAV audio with `gemini-3.5-transcribe` using live local name/scheme hints (`Names Arzi will spell right`), falling back cleanly to browser `SpeechRecognition`. |
+| ⚡ | **Flow-ready input & editable letter** | Auto-growing `"Speak with Wispr Flow, or type"` box auto-focuses after every reply, and finished letters become directly editable with 1.5 s debounced history sync (`✏️ Letter updated`). |
 | 🏛️ | **Picks the document and the office** | Automatically classifies 12 civic types (RTI, pension, ration, land, wage, bank, health, etc.) and addresses the right authority. |
 | ❓ | **Asks only what's missing** | Never interrogates the citizen; asks at most two short questions at a time in their own language and script. |
 | 📄 | **Standard Indian letter with `[blanks]`** | Formats `To / Subject / Numbered facts / Enclosures / Place / Date / Yours faithfully` and highlights `[placeholders]` instead of guessing facts. |
 | 🔊 | **Reads the letter back** | Speaks every reply and a summary of the finished petition aloud using `speechSynthesis` in the user's language. |
-| ✏️ | **Fix any line by voice** | Select words or tap any `[placeholder]` and speak the correction; Wispr Flow formats it for that exact spot in the letter. |
+| ✏️ | **Fix any line by voice** | Select words or tap any `[placeholder]` and speak the correction; Gemini refines it to fit that exact spot in the letter's language and formal tone. |
 | 📲 | **PDF, WhatsApp, and copy** | Letter-only `@media print` PDF export, one-tap `wa.me` WhatsApp share, and clipboard copy. |
 | ▶️ | **Offline Demo mode** | Runs a complete Hindi pension case end-to-end with zero API keys or `.env` setup. |
-| 🔒 | **Keys stay on the server** | `GEMINI_API_KEY` and `WISPR_API_KEY` are used only in `server.js` and never sent to the browser. |
+| 🔒 | **Key stays on the server** | `GEMINI_API_KEY` is used only in `server.js` and never sent to the browser. |
 
 ---
 
@@ -79,16 +80,16 @@ Arzi removes the blank page in three steps:
 
 ```mermaid
 flowchart TD
-    A(["Citizen has a problem<br/>pension stopped · ration card wrong · RTI"]) --> B["Taps the big mic<br/>speaks in their own language"]
-    B --> C["Wispr Flow<br/>removes fillers · keeps self-corrections<br/>spells names and places right"]
+    A(["Citizen has a problem<br/>pension stopped · ration card wrong · RTI"]) --> B["Taps the big mic or dictates<br/>with Wispr Flow in their language"]
+    B --> C["Gemini transcription (or browser speech)<br/>cleans fillers · keeps self-corrections<br/>uses local name & scheme hints"]
     C --> D["Gemini reads the conversation<br/>picks document type and authority"]
     D --> E{"All essentials known?"}
     E -- No --> F["Arzi asks 1–2 short questions<br/>spoken in the user's language"]
     F --> B
-    E -- Yes --> G["Formal application drafted<br/>standard Indian format"]
+    E -- Yes --> G["Formal application drafted<br/>editable standard Indian format"]
     G --> H["Summary read aloud<br/>in the user's language"]
     H --> I{"Anything wrong?"}
-    I -- Yes --> J["Select words · speak the fix<br/>Wispr writes it into that exact spot"]
+    I -- Yes --> J["Fix selected text by voice<br/>or edit directly with Wispr Flow"]
     J --> H
     I -- No --> K(["Download PDF to sign<br/>or share on WhatsApp"])
     classDef voice fill:#b3261e,color:#fff,stroke:#7d1a15
@@ -101,7 +102,7 @@ flowchart TD
 
 ### System architecture
 
-<p align="center"><img src="docs/diagrams/architecture.svg" width="900" alt="Arzi architecture: React app, Node server holding API keys, Wispr Flow and Gemini" /></p>
+<p align="center"><img src="docs/diagrams/architecture.svg" width="900" alt="Arzi architecture: React app with Flow-ready fields, Node server holding GEMINI_API_KEY, and Gemini transcription plus letter drafting" /></p>
 
 <details>
 <summary>Mermaid version</summary>
@@ -109,25 +110,23 @@ flowchart TD
 ```mermaid
 flowchart LR
     subgraph Browser["Browser · React app (src/App.tsx)"]
-        UI["ConversationPanel · CaseCard · LetterCard"]
+        UI["ConversationPanel · CaseCard · LetterCard<br/>Flow-ready textarea + editable ready letter"]
+        FLOW["Optional: Wispr Flow<br/>system-wide dictation by helpers"]
         REC["startMicRecording + encodePcm16Wav<br/>MediaRecorder → 16 kHz mono WAV"]
         TTS["speakText<br/>speechSynthesis in reply_language"]
         DEMO["▶ Demo mode<br/>src/data/demoScript.ts · no keys"]
     end
     subgraph Server["Node server · server.js · port 3000"]
-        H["GET /api/health"]
-        W["POST /api/wispr"]
-        G["POST /api/gemini"]
-        ENV[(".env keys<br/>never sent to the browser")]
+        H["GET /api/health<br/>{ gemini, model }"]
+        G["POST /api/gemini<br/>transcribe · think · voice_edit"]
+        ENV[(".env GEMINI_API_KEY<br/>never sent to the browser")]
     end
-    WISPR["Wispr Flow API<br/>speech → clean text"]
-    GEM["Gemini API<br/>JSON case + letter"]
-    REC --> W --> WISPR
-    WISPR -. text .-> UI
-    UI --> G --> GEM
-    GEM -. case JSON .-> UI
+    GEM["Gemini API<br/>gemini-3.5-transcribe +<br/>gemini-4-hydrogen JSON case & letter"]
+    FLOW -. dictates into fields .-> UI
+    REC --> G --> GEM
+    UI --> G
+    GEM -. transcript / case JSON .-> UI
     UI --> H
-    ENV -.-> W
     ENV -.-> G
     UI --> TTS
 ```
@@ -138,35 +137,19 @@ See [docs/architecture.md](docs/architecture.md) for sequence diagrams, componen
 
 ---
 
-## 🗣️ Built around Wispr Flow
+## 🎙️ Built by voice with Wispr Flow
 
-Every live voice recording is resampled in the browser via `OfflineAudioContext` to **16 kHz mono 16-bit PCM WAV** (`encodePcm16Wav` in `src/utils/wav.js`) and sent through `POST /api/wispr` with structured context from `buildWisprContext()` in `src/App.tsx`:
+Wispr Flow is a system-wide voice dictation tool rather than a backend API — and it shaped Arzi in two direct ways:
 
-| Request field | What is sent | Effect |
-| --- | --- | --- |
-| `audio` | Base64-encoded 16 kHz mono 16-bit PCM WAV | Matches Wispr Flow's required input format cleanly from any phone mic. |
-| `language` | Selected language chip codes (e.g. `["hi", "en"]`) | Enables regional code-switching and Hinglish without forcing one language. |
-| `context.app` | `{ name: "Arzi", type: "other" }` | Identifies the civic application context. |
-| `context.dictionary_context` | `RTI`, `PIO`, `BDO`, `SDM`, `Tehsildar`, `Collector`, `Gram Panchayat`, `Aadhaar`, `MGNREGA`, `PM-KISAN`, `CPGRAMS` + collected short names, places, and IDs (dates excluded) | Prevents mis-spelling Indian administrative terms, local village names, and IDs. |
-| `context.conversation` | `{ id, participants: ["Citizen", "Arzi"], messages }` (last 8 turns, `user`/`assistant`) | Keeps follow-up answers grounded in Arzi's previous question. |
-| `context.user_first_name` / `user_last_name` | Extracted once the citizen's name is known | Ensures the petitioner's own name stays consistent across turns. |
-| `context.content_text` | Current drafted letter text once generated | Gives Wispr full document awareness during follow-ups. |
-| `context.textbox_contents` | `{ before_text (≤ 600 chars), selected_text, after_text (≤ 600 chars) }` | Formats spoken voice-edit fixes to fit that exact spot in the letter. |
+- **How we built it:** The entire product — product prompts, Gemini system instructions, code changes, and documentation — was built by speaking to our tools with Wispr Flow (mixing Hindi, English, and Tamil) instead of typing.
+- **Flow-ready for helpers:** CSC operators, volunteers, and family members with Wispr Flow installed on Mac, Windows, iPhone, or Android can hold their Flow shortcut to dictate straight into Arzi's auto-focusing `"Speak with Wispr Flow, or type"` box and edit the ready letter by voice. Direct edits are debounced (`1.5 s`), logged as `"✏️ Letter updated"`, and synced into conversation history so later turns preserve them.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="440" alt="Arzi case file filling in from a spoken Hindi pension complaint" />
   <img src="docs/screenshots/letter.png" width="440" alt="Formal application letter drafted by Arzi, ready to sign" />
 </p>
 
-See [docs/wispr-integration.md](docs/wispr-integration.md) for the complete request payload, field-by-field mapping, and fallback chain.
-
----
-
-## 🎙️ How we built it — hands-free with Wispr Flow
-
-- Product prompts, Gemini system instructions and README were dictated using Wispr Flow (Hindi/English/Tamil mix).
-- Code changes in Google AI Studio were described by voice through Flow instead of typing.
-- Flow's own strengths — filler removal, self-correction, Indian names/IDs — became Arzi's core features.
+See [docs/wispr-integration.md](docs/wispr-integration.md) for our voice-built workflow and helper dictation guide.
 
 ---
 
@@ -186,18 +169,17 @@ Open **http://localhost:3000**. Arzi starts cleanly with **no `.env` file and no
 
 ```bash
 cp .env.example .env
-# Add your GEMINI_API_KEY and (optionally) WISPR_API_KEY in .env
+# Add your GEMINI_API_KEY in .env
 docker compose up --build
 ```
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `GEMINI_API_KEY` | For live conversation & fallback transcription | — | Google Gemini API key (server-side only). |
-| `WISPR_API_KEY` | Optional (primary speech engine) | — | Wispr Flow API key (approval-based via [platform.wisprflow.ai](https://platform.wisprflow.ai)). |
-| `GEMINI_MODEL` | No | `gemini-3.5-flash` | Gemini model passed to `ai.models.generateContent`. |
+| `GEMINI_API_KEY` | For live transcription & petition drafting | — | Google Gemini API key (server-side only). |
+| `GEMINI_MODEL` | No | `gemini-4-hydrogen` | Gemini model passed to `ai.models.generateContent` (transcription uses `gemini-3.5-transcribe`). |
 | `PORT` | No | `3000` | Port `server.js` listens on (`0.0.0.0`). |
 
-> **Note on Wispr Flow access:** Wispr Flow API keys are approval-based at [platform.wisprflow.ai](https://platform.wisprflow.ai). If `WISPR_API_KEY` is unset, Arzi automatically falls back to Gemini audio transcription, then browser `SpeechRecognition`.
+> **Built-in speech fallback:** Arzi's own mic uses Gemini audio transcription (`gemini-3.5-transcribe`) enriched with the case's **"Names Arzi will spell right"** vocabulary hints, and falls back to browser `SpeechRecognition` when `GEMINI_API_KEY` is unset or when `Browser` is chosen in Settings.
 
 ### Run without Docker
 
@@ -223,9 +205,9 @@ For hot development with Vite middleware on port 3000, run `npm run dev`.
 1. Open `http://localhost:3000` and click **▶ Demo** in the header.
 2. Watch Ramprasad Yadav's raw Hindi speech appear with hesitation fillers struck through in red (`[उम्म]`, `[तीन महीने से… नहीं नहीं,]`) and fade away.
 3. Watch Arzi ask only for his missing Pension ID and last payment month, update the Case Card (`District Social Welfare Officer, Gopalganj`), and flip the rubber stamp from **DRAFT** to **READY TO SIGN**.
-4. When live keys are active, try speaking a Hinglish sentence such as:
+4. When your Gemini key is active, tap the red mic (or hold your Wispr Flow shortcut in the box below) and speak a Hinglish sentence such as:
    > *"Mera naam Sita Devi hai, Gram Panchayat Rampur, Block Sadar. Mera ration card teen mahine se band hai, card ID RC-4421 hai."*
-5. Click **`[Mobile number]`** in the drafted letter, tap **🎙 Fix selected text by voice**, and speak your mobile number to drop it directly into the signature block.
+5. Edit the finished letter directly by typing or dictating with Wispr Flow (synced after 1.5 s with `✏️ Letter updated`), or highlight `[Mobile number]` and tap **🎙 Fix selected text by voice**.
 
 ---
 
@@ -233,11 +215,11 @@ For hot development with Vite middleware on port 3000, run `npm run dev`.
 
 ```text
 .
-├── server.js                        # Express server serving /dist, /api/health, /api/wispr, /api/gemini
+├── server.js                        # Express server serving /dist, /api/health, /api/assets-manifest, /api/system-prompt, /api/gemini
 ├── index.html                       # Entry HTML with Space Grotesk, Noto Sans Indic, and Noto Serif fonts
 ├── package.json                     # Dependencies (express, @google/genai, dotenv) and npm scripts
 ├── Dockerfile                       # Multi-stage Node 20 Alpine production build running as non-root user
-├── docker-compose.yml               # Maps 3000:3000 and defaults empty keys cleanly
+├── docker-compose.yml               # Maps 3000:3000 and defaults GEMINI_MODEL to gemini-4-hydrogen
 ├── .env.example                     # Placeholder environment variable template
 ├── AGENTS.md                        # Operating manual for AI coding tools
 ├── CLAUDE.md                        # Points Claude Code to AGENTS.md
@@ -246,28 +228,30 @@ For hot development with Vite middleware on port 3000, run `npm run dev`.
 ├── .github/workflows/ci.yml         # Runs npm test and real docker compose up smoke test
 ├── docs/
 │   ├── architecture.md              # Flows, system architecture, components, and design decisions
-│   ├── wispr-integration.md         # Wispr Flow request spec, context builders, voice-edit flow
+│   ├── wispr-integration.md         # Built-by-voice workflow & Flow-ready helper dictation guide
 │   ├── testing.md                   # Automated tests and manual verification checklist
-│   ├── diagrams/                    # Five standalone Mermaid (.mmd) source diagrams
+│   ├── diagrams/                    # Five standalone Mermaid (.mmd) diagrams + architecture.svg
 │   └── screenshots/                 # Product screenshots for README
 └── src/
     ├── main.tsx                     # Mounts App (or SelfTestRunner when ?selftest=1)
-    ├── App.tsx                      # Conversation state, speech fallback, Gemini calls, voice-edit, Demo
+    ├── App.tsx                      # Conversation state, Gemini transcription/fallback, voice-edit, manual edit sync, Demo
     ├── types.ts                     # TypeScript types for CaseState, ChatMessage, DocType, AppSettings
+    ├── assets.ts                    # Centralized media asset paths
     ├── index.css                    # Paper dot-grid theme, filler fade animation, letter-only print CSS
     ├── data/
     │   └── demoScript.ts            # Offline scripted Hindi pension petition walkthrough
     ├── utils/
     │   ├── wav.js                   # 16-bit PCM RIFF/WAVE encoder (shared with Node test runner)
     │   ├── audio.ts                 # MediaRecorder capture + OfflineAudioContext 16 kHz mono resampling
-    │   └── speech.ts                # Wispr dictionary_context builder, TTS playback, SpeechRecognition
+    │   └── speech.ts                # Vocabulary hints builder, TTS playback, browser SpeechRecognition fallback
     └── components/
-        ├── Header.tsx               # Title, tagline, engine pill, Demo/New arzi/Settings, key banner
-        ├── ConversationPanel.tsx    # Language chips, chat bubbles, big red mic button, type-instead box
-        ├── CaseCard.tsx             # Document type, authority, fields, missing chips, stamp, Wispr strip
-        ├── LetterCard.tsx           # Paper letter view, highlighted [blanks], voice-edit, PDF/WhatsApp/Copy
-        ├── SettingsModal.tsx        # Speech engine, letter language, TTS toggle, model, optional test keys
-        └── SelfTestRunner.tsx       # Hidden browser diagnostic suite at /?selftest=1
+        ├── Header.tsx               # Title, tagline, Speech: Gemini/Browser pill, Demo/New arzi/Settings, Gemini key banner
+        ├── ConversationPanel.tsx    # Language chips, chat bubbles, big red mic, auto-growing Flow-ready textarea
+        ├── CaseCard.tsx             # Document type, authority, fields, missing chips, stamp, "Names Arzi will spell right"
+        ├── LetterCard.tsx           # Editable ready letter & paper view, [blanks], voice-edit, PDF/WhatsApp/Copy
+        ├── ShowcaseSections.tsx     # Hero, How it works, Why voice & CSC impact, "Built by voice with Wispr Flow."
+        ├── SettingsModal.tsx        # Speech engine, letter language, TTS toggle, Gemini model, optional local key
+        └── SelfTestRunner.tsx       # Hidden 12-check browser diagnostic suite at /?selftest=1
 ```
 
 ---
@@ -282,8 +266,9 @@ npm test
 
 `npm test` builds `/dist` and runs `test/server.test.js` using Node's built-in `node:test` runner (with no `.env` file present):
 - Verifies `GET /` returns `200` and `<title>Arzi` with no API keys.
-- Verifies `GET /api/health` returns `{ wispr: false, gemini: false }` both with unset keys and with `your-*` placeholder keys.
-- Verifies `POST /api/gemini` and `POST /api/wispr` return HTTP `400` `{ error: "key not set", key: "..." }` instead of crashing.
+- Verifies `GET /api/health` returns `{ gemini: false, model: "gemini-4-hydrogen" }` both with unset keys and with `your-*` placeholder keys.
+- Verifies `POST /api/gemini` returns HTTP `400` `{ error: "key not set", key: "GEMINI_API_KEY" }` instead of crashing.
+- Verifies `GET /api/assets-manifest` returns a cached media manifest.
 - Verifies unknown `/api/*` routes return `404`.
 - Verifies `encodePcm16Wav` writes a valid 16 kHz mono 16-bit PCM WAV header (`44 + 32000` bytes for 1 second).
 - Verifies `docker-compose.yml` and `.gitignore` invariants.
@@ -296,10 +281,10 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both `npm test` and a full `doc
 
 | Dependency | Role | Risk & mitigation |
 | --- | --- | --- |
-| **Wispr Flow API** | Primary multilingual speech-to-text & voice-edit | Automatic fallback chain (`transcribeRecordedAudio` → `callWispr` → `callGeminiTranscribe` → browser `SpeechRecognition`) keeps recording working if Wispr is unavailable or unconfigured. |
-| **Google Gemini API** | Case extraction, follow-up questions, letter drafting | Model name (`GEMINI_MODEL`) is configurable in `.env` and Settings; strict JSON `responseSchema` makes the model layer swappable. |
+| **Google Gemini API** | Audio transcription (`gemini-3.5-transcribe`), case extraction, follow-up questions, letter drafting (`gemini-4-hydrogen`) | Model name (`GEMINI_MODEL`) is configurable in `.env` and Settings; automatic transient 503 retry to `gemini-3.1-flash-lite`; built-in mic falls back to browser `SpeechRecognition`; strict JSON `responseSchema` makes the model layer swappable. |
+| **Wispr Flow (optional on helper devices)** | System-wide voice dictation for CSC operators, volunteers, and family helpers | Zero API dependency — Arzi works on any phone or browser without Flow installed, while auto-focusing text fields and editable letters make Flow dictation effortless when installed. |
 | **Browser `speechSynthesis`** | Reads questions and letter summaries aloud | Device TTS voice availability varies on low-end Android phones; clean upgrade path to Gemini TTS or Sarvam Bulbul via a single `speakText` wrapper. |
-| **Internet connectivity** | Required for live Wispr and Gemini API calls | Designed for assisted use at Common Service Centres (CSCs); `▶ Demo` mode works completely offline. |
+| **Internet connectivity** | Required for live Gemini API calls | Designed for assisted use at Common Service Centres (CSCs); `▶ Demo` mode works completely offline. |
 
 ---
 
@@ -315,7 +300,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both `npm test` and a full `doc
 
 ## 🛣️ Roadmap
 
-- [ ] Wispr Flow WebSocket streaming for live partial captions while speaking
+- [ ] Live streaming captions via Gemini Live audio transcription
 - [ ] Pre-bundled Indian-language TTS voices (Gemini TTS / Sarvam Bulbul) for consistent rural device playback
 - [ ] Direct pre-fill bridges for CPGRAMS and RTI Online portals
 - [ ] 30-day follow-up reminder and First Appeal letter drafting under RTI Act Section 19(1)

@@ -1,23 +1,21 @@
 flowchart LR
     subgraph Browser["Browser · React app (src/App.tsx)"]
-        UI["ConversationPanel · CaseCard · LetterCard"]
+        UI["ConversationPanel · CaseCard · LetterCard<br/>Flow-ready textarea + editable ready letter"]
+        FLOW["Optional: Wispr Flow<br/>system-wide dictation by helpers"]
         REC["startMicRecording + encodePcm16Wav<br/>MediaRecorder → 16 kHz mono WAV"]
         TTS["speakText<br/>speechSynthesis in reply_language"]
         DEMO["▶ Demo mode<br/>src/data/demoScript.ts · no keys"]
     end
     subgraph Server["Node server · server.js · port 3000"]
-        H["GET /api/health"]
-        W["POST /api/wispr"]
-        G["POST /api/gemini"]
-        ENV[(".env keys<br/>never sent to the browser")]
+        H["GET /api/health<br/>{ gemini, model }"]
+        G["POST /api/gemini<br/>transcribe · think · voice_edit"]
+        ENV[(".env GEMINI_API_KEY<br/>never sent to the browser")]
     end
-    WISPR["Wispr Flow API<br/>speech → clean text"]
-    GEM["Gemini API<br/>JSON case + letter"]
-    REC --> W --> WISPR
-    WISPR -. text .-> UI
-    UI --> G --> GEM
-    GEM -. case JSON .-> UI
+    GEM["Gemini API<br/>gemini-3.5-transcribe +<br/>gemini-4-hydrogen JSON case & letter"]
+    FLOW -. dictates into fields .-> UI
+    REC --> G --> GEM
+    UI --> G
+    GEM -. transcript / case JSON .-> UI
     UI --> H
-    ENV -.-> W
     ENV -.-> G
     UI --> TTS

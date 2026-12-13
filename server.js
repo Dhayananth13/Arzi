@@ -12,10 +12,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
+const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
 const HARDCODED_DEFAULT_MODEL = 'gemini-4-hydrogen';
 
 const LEGACY_INVALID_MODELS = new Set([
-  'gemini-3.5-flash',
   'gemini-1.5-flash',
   'gemini-1.5-pro',
   'gemini-pro',
@@ -80,10 +80,10 @@ function isKeySet(value) {
   );
 }
 
-function resolveKey(envValue, headerValue) {
-  if (isKeySet(envValue)) return envValue.trim();
-  if (isKeySet(headerValue)) return headerValue.trim();
-  return null;
+function getBuiltInGeminiKey() {
+  return isKeySet(process.env.GEMINI_API_KEY)
+    ? process.env.GEMINI_API_KEY.trim()
+    : null;
 }
 
 const DOC_TYPES = [
@@ -198,10 +198,10 @@ function buildSystemInstruction(letterLanguage, todayDate) {
   const instruction = `You are Arzi, a warm, patient voice petition writer for citizens in India (especially elderly pensioners, daily-wage workers, farmers, and widows with low literacy).
 
 CRITICAL RULES:
-1. Ask at most TWO short questions per turn, only for essentials: who, where (village/ward, block/tehsil, district, state), what happened, since when, and what relief they want.
+1. Focus on understanding the citizen's speech, classifying the exact doc_type, and extracting clean factual fields. Ask ONLY ONE short, simple follow-up question at a time for the next missing essential detail (who, where, scheme/reference ID, dates, or what happened).
 2. Reply in the user's language and script, warm and simple, using everyday words. NEVER use markdown, bullet lists, asterisks, or bold formatting in reply_to_user or summary_spoken.
 3. NEVER ask for full bank account numbers, full debit/credit card numbers, full Aadhaar numbers, OTPs, or passwords. Ask only for a scheme ID, pension ID, ration card reference, or last 4 digits if needed.
-4. NEVER invent facts. If a detail (such as mobile number, specific date, office address, or pin code) has not been provided, keep a clear bracketed placeholder like [Mobile number], [District], [Date], etc. The user's corrections ALWAYS win over earlier assumptions.
+4. NEVER invent facts. If a detail (such as mobile number, specific date, office address, or pin code) has not been provided, keep a clear bracketed placeholder like [Mobile number], [District], [Date], etc. The user's corrections ALWAYS win: if the user corrects an earlier value (e.g. "no, not July, it was June"), UPDATE that existing field in place instead of adding a duplicate field.
 5. Draft only, NO legal advice. If the user describes a life-threatening emergency, crime in progress, medical crisis, or immediate danger, tell them to call 112 first in reply_to_user.
 6. Letter format:
    - To, Designation, Office, District, State
@@ -219,9 +219,10 @@ CRITICAL RULES:
    - [Mobile number]
    - [Signature / Thumb impression]
    Write the letter in ${targetLetterLang}.
-7. RTI rule: If doc_type is rti_application, address the Public Information Officer (PIO), explicitly cite Section 6(1) of the RTI Act 2005, list numbered information questions, include a "[Rs. 10 IPO / Court Fee Stamp]" fee placeholder, and note the BPL (Below Poverty Line) fee exemption under Section 7(5).
-8. Keep fields concise (e.g., Name, Village, Block, District, Pension ID, Problem, Since). Set ready=true once core facts (who, where, problem, authority) are clear even if [Mobile number] or [Signature / Thumb impression] placeholders remain.
-9. summary_spoken must be a warm 2–4 sentence spoken summary of who the letter is addressed to and what it asks for, in the user's language, ready for text-to-speech.`;
+7. RTI rule: If doc_type is rti_application, address the Public Information Officer (PIO), explicitly cite Section 6(1) of the RTI Act 2005, list numbered information questions, include a "[Rs. 10 IPO / Court Fee Stamp]" fee placeholder, and note the BPL (Below Poverty Line) fee exemption under Section 7(5). If the citizen asks for an RTI follow-up or appeal after 30 days with no reply, draft a First Appeal under Section 19(1) of the RTI Act 2005 addressed to the First Appellate Authority (FAA), citing the original RTI date, PIO, lapse of the 30-day statutory period under Section 7(1), and requesting free-of-cost supply of information under Section 7(6).
+8. Follow-up grievance rule: If the citizen asks for a 30-day follow-up or reminder on a previously submitted non-RTI grievance with no reply, address the reminder/escalation letter to the next higher supervising officer (for example District Magistrate / Collector above DSWO/BDO/SDM, Superintendent of Police above SHO, Regional Manager above Bank Branch Manager), clearly citing the original application date, original authority, and reference/scheme IDs, and requesting urgent intervention.
+9. Keep fields concise and deduplicated (e.g., Name, Village, Block, District, Pension ID, Last Paid, Problem). Set ready=true ONLY when all essential required fields for that petition type are filled (even if [Mobile number] or [Signature / Thumb impression] placeholders remain).
+10. summary_spoken must be a warm 2–4 sentence spoken summary of who the letter is addressed to and what it asks for, in the user's language, ready for text-to-speech.`;
 
   if (SYSTEM_INSTRUCTION_CACHE.size >= MAX_PROMPT_CACHE_SIZE) {
     const oldestKey = SYSTEM_INSTRUCTION_CACHE.keys().next().value;
@@ -252,6 +253,69 @@ function getGeminiClient(apiKey) {
     GEMINI_CLIENT_CACHE.set(apiKey, client);
   }
   return client;
+}
+
+const GEMINI_TTS_CLIENT_CACHE = new Map();
+
+function getGeminiTtsClient(apiKey) {
+  let client = GEMINI_TTS_CLIENT_CACHE.get(apiKey);
+  if (!client) {
+    if (GEMINI_TTS_CLIENT_CACHE.size >= MAX_CLIENT_CACHE_SIZE) {
+      const oldestKey = GEMINI_TTS_CLIENT_CACHE.keys().next().value;
+      if (oldestKey !== undefined) GEMINI_TTS_CLIENT_CACHE.delete(oldestKey);
+    }
+    // speechMetadata and speechConfig require v1beta
+    client = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    GEMINI_TTS_CLIENT_CACHE.set(apiKey, client);
+  }
+  return client;
+}
+
+const TTS_VOICE_PROFILES = {
+  hi: {
+    voiceName: 'Kore',
+    style: 'Warm, clear, patient Indian Hindi speaker, gentle conversational pace easy for elderly citizens to understand',
+  },
+  en: {
+    voiceName: 'Zephyr',
+    style: 'Warm, polite, clear Indian English speaker, calm and unhurried conversational pace',
+  },
+  ta: {
+    voiceName: 'Kore',
+    style: 'Warm, respectful, clear Indian Tamil speaker, natural conversational pace',
+  },
+  bn: {
+    voiceName: 'Zephyr',
+    style: 'Warm, gentle, clear Indian Bengali speaker, natural conversational pace',
+  },
+  te: {
+    voiceName: 'Kore',
+    style: 'Warm, respectful, clear Indian Telugu speaker, natural conversational pace',
+  },
+  mr: {
+    voiceName: 'Kore',
+    style: 'Warm, polite, clear Indian Marathi speaker, natural conversational pace',
+  },
+};
+
+function resolveTtsProfile(language) {
+  const normalized =
+    typeof language === 'string' ? language.trim().toLowerCase() : 'hi-in';
+  const prefix = normalized.split(/[-_]/)[0] || 'hi';
+  return (
+    TTS_VOICE_PROFILES[prefix] || {
+      voiceName: 'Kore',
+      style: 'Warm, respectful, clear Indian speaker, calm and easy to understand',
+    }
+  );
 }
 
 const MEDIA_MIME_BY_EXT = new Map([
@@ -313,8 +377,8 @@ app.use(express.json({ limit: '25mb' }));
 app.get('/api/health', (_req, res) => {
   res.setHeader('Cache-Control', 'private, max-age=30');
   res.json({
-    wispr: isKeySet(process.env.WISPR_API_KEY),
     gemini: isKeySet(process.env.GEMINI_API_KEY),
+    model: DEFAULT_GEMINI_MODEL,
   });
 });
 
@@ -335,68 +399,8 @@ app.get('/api/system-prompt', (_req, res) => {
   });
 });
 
-app.post('/api/wispr', async (req, res) => {
-  const wisprKey = resolveKey(
-    process.env.WISPR_API_KEY,
-    req.headers['x-wispr-key']
-  );
-
-  if (!wisprKey) {
-    return res.status(400).json({ error: 'key not set', key: 'WISPR_API_KEY' });
-  }
-
-  const { audio, language, context } = req.body || {};
-  if (typeof audio !== 'string' || audio.trim().length === 0) {
-    return res.status(400).json({ error: 'audio (base64 WAV) is required' });
-  }
-
-  try {
-    const upstream = await fetch(
-      'https://platform-api.wisprflow.ai/api/v1/dash/api',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${wisprKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          audio,
-          language: Array.isArray(language) ? language : ['hi', 'en'],
-          context: context && typeof context === 'object' ? context : {},
-        }),
-      }
-    );
-
-    const rawText = await upstream.text();
-    let parsed;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = { raw: rawText };
-    }
-
-    if (!upstream.ok) {
-      return res.status(upstream.status).json({
-        error: parsed?.error || parsed?.message || 'Wispr API request failed',
-        details: parsed,
-      });
-    }
-
-    return res.json(parsed);
-  } catch (err) {
-    console.error('Wispr proxy error:', err?.message || err);
-    return res.status(502).json({
-      error: 'Failed to reach Wispr Flow API',
-      details: err?.message || String(err),
-    });
-  }
-});
-
 app.post('/api/gemini', async (req, res) => {
-  const geminiKey = resolveKey(
-    process.env.GEMINI_API_KEY,
-    req.headers['x-gemini-key']
-  );
+  const geminiKey = getBuiltInGeminiKey();
 
   if (!geminiKey) {
     return res.status(400).json({ error: 'key not set', key: 'GEMINI_API_KEY' });
@@ -409,7 +413,7 @@ app.post('/api/gemini', async (req, res) => {
 
   try {
     if (body.mode === 'transcribe') {
-      const { audio, languages } = body;
+      const { audio, languages, vocabularyHints } = body;
       if (typeof audio !== 'string' || audio.trim().length === 0) {
         return res.status(400).json({ error: 'audio (base64 WAV) is required' });
       }
@@ -417,6 +421,18 @@ app.post('/api/gemini', async (req, res) => {
       const langList = Array.isArray(languages) && languages.length > 0
         ? languages.join(', ')
         : 'Hindi, English';
+
+      const cleanHints = Array.isArray(vocabularyHints)
+        ? vocabularyHints
+            .filter((item) => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim())
+            .slice(0, 50)
+        : [];
+
+      const hintsClause =
+        cleanHints.length > 0
+          ? ` Vocabulary and spelling hints (spell these names, places, and civic terms accurately if spoken): ${cleanHints.join(', ')}.`
+          : '';
 
       const response = await generateContentWithRetry(
         ai,
@@ -431,7 +447,7 @@ app.post('/api/gemini', async (req, res) => {
                 },
               },
               {
-                text: `Transcribe this citizen's spoken audio accurately in its original spoken language/script (expected languages: ${langList}). Clean up obvious hesitation fillers only if repeated, preserve all names, villages, blocks, districts, and IDs verbatim. Return ONLY the plain transcript text with no quotes or extra explanation.`,
+                text: `Transcribe this citizen's spoken audio accurately in its original spoken language/script (expected languages: ${langList}). Clean up obvious hesitation fillers only if repeated, preserve self-corrections cleanly, and keep all names, villages, blocks, districts, and IDs verbatim.${hintsClause} Return ONLY the plain transcript text with no quotes or extra explanation.`,
               },
             ],
           },
@@ -557,6 +573,77 @@ Analyze the citizen's latest message, update the petition case state and draft l
   }
 });
 
+const MAX_TTS_TEXT_CHARS = 4000;
+
+app.post('/api/tts', async (req, res) => {
+  const geminiKey = getBuiltInGeminiKey();
+
+  if (!geminiKey) {
+    return res.status(400).json({ error: 'key not set', key: 'GEMINI_API_KEY' });
+  }
+
+  const body = req.body || {};
+  const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!rawText) {
+    return res.status(400).json({ error: 'text is required' });
+  }
+
+  const text = rawText.slice(0, MAX_TTS_TEXT_CHARS);
+  const language =
+    typeof body.language === 'string' && body.language.trim()
+      ? body.language.trim().slice(0, 24)
+      : 'hi-IN';
+
+  const profile = resolveTtsProfile(language);
+  const ttsAi = getGeminiTtsClient(geminiKey);
+
+  try {
+    const response = await ttsAi.models.generateContent({
+      model: TTS_GEMINI_MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text,
+              speechMetadata: {
+                style: profile.style,
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: profile.voiceName },
+          },
+        },
+      },
+    });
+
+    const base64Audio =
+      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      return res.status(502).json({ error: 'TTS returned no audio' });
+    }
+
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-TTS-Model', TTS_GEMINI_MODEL);
+    res.setHeader('X-TTS-Voice', profile.voiceName);
+    return res.status(200).send(wavBuffer);
+  } catch (err) {
+    const cleanMessage = extractGeminiErrorMessage(err);
+    console.error('Gemini TTS error:', cleanMessage);
+    return res.status(err?.status || 500).json({
+      error: cleanMessage,
+    });
+  }
+});
+
 async function startServer() {
   const distPath = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production';
@@ -590,7 +677,11 @@ async function startServer() {
           etag: true,
           lastModified: true,
           setHeaders: (res, filePath) => {
-            if (filePath.endsWith('.html')) {
+            if (
+              filePath.endsWith('.html') ||
+              filePath.endsWith(`${path.sep}sw.js`) ||
+              filePath.endsWith('.webmanifest')
+            ) {
               res.setHeader('Cache-Control', 'no-cache');
             } else if (/[-_][a-f0-9]{8,}\.(js|css|webp|mp4|png|jpg)$/i.test(filePath)) {
               res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');

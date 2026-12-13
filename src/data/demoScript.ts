@@ -68,6 +68,9 @@ Mobile: [Mobile number]
   summary_spoken:
     'यह अर्ज़ी जिला समाज कल्याण अधिकारी, गोपालगंज को लिखी जा रही है। इसमें चार महीने से रुकी बुढ़ापा पेंशन शुरू करने का अनुरोध है।',
   reply_language: 'hi-IN',
+  letterSource: 'template',
+  officeReason:
+    'Old-age, widow, and disability social security pensions are verified and released by the District Social Welfare Officer.',
 };
 
 export const DEMO_CASE_READY: CaseState = {
@@ -120,4 +123,7 @@ Mobile: [Mobile number]
   summary_spoken:
     'रामप्रसाद यादव जी, आपकी अर्ज़ी जिला समाज कल्याण अधिकारी, गोपालगंज के नाम तैयार है। इसमें पेंशन आईडी बीएच-जीपीएल-48213 की जुलाई 2026 के बाद से रुकी हुई चार महीने की बुढ़ापा पेंशन तुरंत जारी करने की मांग की गई है।',
   reply_language: 'hi-IN',
+  letterSource: 'template',
+  officeReason:
+    'Old-age, widow, and disability social security pensions are verified and released by the District Social Welfare Officer.',
 };

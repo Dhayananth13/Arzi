@@ -1,12 +1,10 @@
 flowchart TD
-    S["User taps the mic"] --> Q1{"WISPR_API_KEY set?"}
-    Q1 -- Yes --> W["Wispr Flow"]
-    Q1 -- No --> Q2{"GEMINI_API_KEY set?"}
-    Q2 -- Yes --> G["Gemini audio transcription"]
-    Q2 -- No --> B["Browser speech recognition"]
-    W --> T["Clean text"]
-    G --> T
+    S["User taps Arzi's mic"] --> Q1{"GEMINI_API_KEY set?"}
+    Q1 -- Yes --> G["Gemini audio transcription<br/>(gemini-3.5-transcribe + vocabularyHints)"]
+    Q1 -- No --> B["Browser SpeechRecognition"]
+    G --> T["Clean text"]
     B --> T
-    T --> Q3{"GEMINI_API_KEY set?"}
-    Q3 -- Yes --> C["Live conversation and letter"]
-    Q3 -- No --> K["Shows 'key not set'<br/>▶ Demo still works"]
+    F["Helper with Wispr Flow<br/>(Mac · Windows · iPhone · Android)"] -. dictates directly .-> T
+    T --> Q2{"GEMINI_API_KEY set?"}
+    Q2 -- Yes --> C["Live conversation and letter<br/>(gemini-4-hydrogen)"]
+    Q2 -- No --> K["Shows 'Gemini key not set'<br/>▶ Demo still works offline"]

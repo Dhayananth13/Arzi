@@ -153,7 +153,66 @@ export function speakText(
   }
 }
 
+const MAX_TTS_CACHE_ENTRIES = 40;
+const ttsAudioCache = new Map<string, string>();
+const ttsInFlight = new Map<string, Promise<string | null>>();
+
+let activePlaybackId = 0;
+let activeAudioEl: HTMLAudioElement | null = null;
+let activeTtsAbort: AbortController | null = null;
+
+function setCachedTtsUrl(key: string, objectUrl: string) {
+  if (ttsAudioCache.has(key)) {
+    const prev = ttsAudioCache.get(key);
+    ttsAudioCache.delete(key);
+    if (prev && prev !== objectUrl) {
+      try {
+        URL.revokeObjectURL(prev);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+  } else if (ttsAudioCache.size >= MAX_TTS_CACHE_ENTRIES) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestUrl = ttsAudioCache.get(oldestKey);
+      ttsAudioCache.delete(oldestKey);
+      if (oldestUrl) {
+        try {
+          URL.revokeObjectURL(oldestUrl);
+        } catch {
+          // Ignore revoke errors
+        }
+      }
+    }
+  }
+  ttsAudioCache.set(key, objectUrl);
+}
+
 export function stopSpeaking() {
+  activePlaybackId += 1;
+
+  if (activeTtsAbort) {
+    try {
+      activeTtsAbort.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    activeTtsAbort = null;
+  }
+
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+    } catch {
+      // Ignore audio pause errors
+    }
+    activeAudioEl = null;
+  }
+
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
@@ -161,6 +220,143 @@ export function stopSpeaking() {
       // Ignore synthesis cancel errors
     }
   }
+}
+
+export interface SpeakWithGeminiOptions {
+  text: string;
+  lang?: string;
+  cacheKey?: string;
+  useGemini: boolean;
+  headers?: Record<string, string>;
+  onEnd?: () => void;
+}
+
+async function fetchGeminiTtsAudioUrl(
+  cacheKey: string,
+  text: string,
+  lang: string,
+  headers: Record<string, string>,
+  signal: AbortSignal
+): Promise<string | null> {
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) return cached;
+
+  const existingPromise = ttsInFlight.get(cacheKey);
+  if (existingPromise) return existingPromise;
+
+  const requestPromise = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify({ text, language: lang }),
+        signal,
+      });
+
+      if (!res.ok) return null;
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('audio/')) return null;
+
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) return null;
+
+      const objectUrl = URL.createObjectURL(blob);
+      setCachedTtsUrl(cacheKey, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      ttsInFlight.delete(cacheKey);
+    }
+  })();
+
+  ttsInFlight.set(cacheKey, requestPromise);
+  return requestPromise;
+}
+
+export function speakWithGemini({
+  text,
+  lang = 'hi-IN',
+  cacheKey,
+  useGemini,
+  headers = {},
+  onEnd,
+}: SpeakWithGeminiOptions): void {
+  const cleanText = text.trim();
+  stopSpeaking();
+
+  if (!cleanText || typeof window === 'undefined') {
+    onEnd?.();
+    return;
+  }
+
+  const playbackId = activePlaybackId;
+
+  const finishIfCurrent = () => {
+    if (playbackId === activePlaybackId) {
+      onEnd?.();
+    }
+  };
+
+  const fallbackToBrowser = () => {
+    if (playbackId !== activePlaybackId) return;
+    speakText(cleanText, lang, finishIfCurrent);
+  };
+
+  if (!useGemini || typeof Audio === 'undefined') {
+    fallbackToBrowser();
+    return;
+  }
+
+  const resolvedKey = `${cacheKey ? `${cacheKey}::` : ''}${lang.toLowerCase()}::${cleanText}`;
+  const controller = new AbortController();
+  activeTtsAbort = controller;
+
+  void fetchGeminiTtsAudioUrl(
+    resolvedKey,
+    cleanText,
+    lang,
+    headers,
+    controller.signal
+  ).then((audioUrl) => {
+    if (playbackId !== activePlaybackId) return;
+    if (activeTtsAbort === controller) {
+      activeTtsAbort = null;
+    }
+
+    if (!audioUrl) {
+      fallbackToBrowser();
+      return;
+    }
+
+    try {
+      const audio = new Audio(audioUrl);
+      activeAudioEl = audio;
+
+      audio.onended = () => {
+        if (activeAudioEl === audio) activeAudioEl = null;
+        finishIfCurrent();
+      };
+      audio.onerror = () => {
+        if (activeAudioEl === audio) activeAudioEl = null;
+        fallbackToBrowser();
+      };
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          if (activeAudioEl === audio) activeAudioEl = null;
+          fallbackToBrowser();
+        });
+      }
+    } catch {
+      fallbackToBrowser();
+    }
+  });
 }
 
 interface BrowserRecognitionInstance {

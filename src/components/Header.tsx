@@ -1,23 +1,27 @@
-import { Play, RotateCcw, Settings, AlertTriangle, Radio } from 'lucide-react';
+import { Play, RotateCcw, Settings, Radio, FolderOpen, Download } from 'lucide-react';
 
 interface HeaderProps {
   activeEngineLabel: string;
   isDemoRunning: boolean;
-  missingGemini: boolean;
-  missingWispr: boolean;
+  applicationsCount: number;
+  canInstallPwa?: boolean;
   onRunDemo: () => void;
   onNewArzi: () => void;
+  onOpenApplications: () => void;
   onOpenSettings: () => void;
+  onInstallPwa?: () => void;
 }
 
 export function Header({
   activeEngineLabel,
   isDemoRunning,
-  missingGemini,
-  missingWispr,
+  applicationsCount,
+  canInstallPwa = false,
   onRunDemo,
   onNewArzi,
+  onOpenApplications,
   onOpenSettings,
+  onInstallPwa,
 }: HeaderProps) {
   return (
     <div className="no-print">
@@ -45,13 +49,40 @@ export function Header({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {canInstallPwa && onInstallPwa && (
+              <button
+                type="button"
+                data-testid="install-pwa-btn"
+                onClick={onInstallPwa}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#F54D34] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#dc3f28] whitespace-nowrap shrink-0"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Install Arzi</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onRunDemo}
               className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#b3261e] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#961f18] whitespace-nowrap shrink-0"
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              <span>{isDemoRunning ? 'Replay Demo' : '▶ Demo'}</span>
+              <span>{isDemoRunning ? 'Replay Demo' : 'Demo'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="my-applications-btn"
+              onClick={onOpenApplications}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[#1d2a4d]/25 bg-white px-4 py-2.5 text-sm font-semibold text-[#1d2a4d] transition-colors hover:border-[#1d2a4d] hover:bg-[#f6f1e7] whitespace-nowrap shrink-0"
+            >
+              <FolderOpen className="h-4 w-4" aria-hidden="true" />
+              <span>My applications</span>
+              {applicationsCount > 0 && (
+                <span className="inline-flex min-w-[22px] items-center justify-center rounded-full bg-[#1d2a4d] px-1.5 py-0.5 text-xs font-bold text-white">
+                  {applicationsCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -74,32 +105,6 @@ export function Header({
           </div>
         </div>
       </header>
-
-      {(missingGemini || missingWispr) && (
-        <div
-          role="status"
-          className="border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-amber-950 sm:px-6"
-        >
-          <div className="mx-auto flex max-w-7xl flex-col gap-1 text-sm font-medium sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
-            {missingGemini && (
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <span>
-                  Gemini key not set — live conversations need GEMINI_API_KEY in .env. You can still try ▶ Demo.
-                </span>
-              </div>
-            )}
-            {missingWispr && (
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <span>
-                  Wispr key not set — using Gemini/browser speech for now.
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

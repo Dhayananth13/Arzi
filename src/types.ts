@@ -53,6 +53,8 @@ export interface CaseField {
   value: string;
 }
 
+export type LetterSource = 'ai' | 'template';
+
 export interface CaseState {
   doc_type: DocType;
   authority: string;
@@ -62,6 +64,8 @@ export interface CaseState {
   letter: string;
   summary_spoken: string;
   reply_language: string;
+  letterSource?: LetterSource;
+  officeReason?: string;
 }
 
 export interface DemoSegment {
@@ -75,27 +79,26 @@ export interface ChatMessage {
   text: string;
   language?: string;
   isEditNote?: boolean;
+  hiddenInChat?: boolean;
   isOptimistic?: boolean;
   status?: 'sending' | 'sent' | 'error';
   demoSegments?: DemoSegment[];
   fadeFillers?: boolean;
 }
 
-export type SpeechEnginePreference = 'auto' | 'wispr' | 'gemini' | 'browser';
+export type SpeechEnginePreference = 'auto' | 'gemini' | 'browser';
 export type LetterLanguageSetting = 'en' | 'hi' | 'speaker';
 
 export interface AppSettings {
   speechEngine: SpeechEnginePreference;
-  wisprKey: string;
-  geminiKey: string;
   geminiModel: string;
   letterLanguage: LetterLanguageSetting;
   speakReplies: boolean;
 }
 
 export interface HealthStatus {
-  wispr: boolean;
   gemini: boolean;
+  model?: string;
 }
 
 export interface LetterSelection {
@@ -104,4 +107,21 @@ export interface LetterSelection {
   selectedText: string;
   beforeText: string;
   afterText: string;
+}
+
+export type ApplicationStatus = 'Submitted' | 'Follow-up drafted';
+
+export interface SavedApplication {
+  id: string;
+  doc_type: DocType;
+  authority: string;
+  submittedAt: string;
+  dateLabel: string;
+  status: ApplicationStatus;
+  letter: string;
+  summary_spoken: string;
+  reply_language: string;
+  fields: CaseField[];
+  isDemo?: boolean;
+  followUpStage?: number;
 }
